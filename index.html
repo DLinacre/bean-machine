@@ -41,6 +41,7 @@
         <button class="btn" id="nav-online">🌐 Online <small>room codes</small></button>
         <button class="btn" id="nav-local">👥 1P vs 2P <small>one device</small></button>
         <button class="btn" id="nav-exercise">🏋 Exercise <small>solo practice</small></button>
+        <button class="btn primary" id="nav-arcade">🕹 Arcade <small>every mode, explained</small></button>
         <button class="btn" id="nav-options">⚙ Options</button>
         <button class="btn" id="nav-howto">❓ How to play</button>
       </nav>
@@ -151,6 +152,57 @@
     </div>
   </section>
 
+  <!-- ══════════════ ARCADE: every mode, explained ══════════════ -->
+  <section class="screen" id="screen-arcade">
+    <div class="panel wide">
+      <h2>ARCADE</h2>
+      <p class="hint">Every way to play — each mode has its own rules.</p>
+      <div class="arcade-grid">
+        <button class="arcade-card" data-mode="scenario">
+          <b>📖 Scenario</b>
+          <small>13 story battles vs unique robots. Win to unlock the next fight.</small>
+        </button>
+        <button class="arcade-card" data-mode="versus">
+          <b>⚔ Versus CPU</b>
+          <small>One-off duel vs 5 difficulty levels — harder rivals start with garbage.</small>
+        </button>
+        <button class="arcade-card" data-mode="online">
+          <b>🌐 Online</b>
+          <small>Play a friend anywhere with a room code or invite link. Needs internet.</small>
+        </button>
+        <button class="arcade-card" data-mode="local">
+          <b>👥 1P vs 2P</b>
+          <small>Two players, one device — split controls, simultaneous attacks.</small>
+        </button>
+        <button class="arcade-card" data-mode="exercise">
+          <b>🏋 Exercise</b>
+          <small>Relaxed solo practice. No pressure, no opponent.</small>
+        </button>
+        <button class="arcade-card" data-mode="endless">
+          <b>♾ Endless Survival</b>
+          <small>Gravity speeds up forever. How long can you last? Score chase.</small>
+        </button>
+        <button class="arcade-card" data-mode="timeattack">
+          <b>⏱ Time Attack</b>
+          <small>120 seconds on the clock — biggest score before it hits zero.</small>
+        </button>
+        <button class="arcade-card" data-mode="chain">
+          <b>🔗 Chain Challenge</b>
+          <small>Build a 5-chain to win. Top out before that and it's over.</small>
+        </button>
+        <button class="arcade-card" data-mode="puzzle">
+          <b>🧩 Garbage Dig</b>
+          <small>Six rows of grey are buried in. Clear every one by popping next to them.</small>
+        </button>
+        <button class="arcade-card" data-mode="tournament">
+          <b>🏆 CPU Tournament</b>
+          <small>Five rounds of increasingly tough CPUs. Win them all to be champion.</small>
+        </button>
+      </div>
+      <button class="btn ghost back-btn">◀ Menu</button>
+    </div>
+  </section>
+
   <!-- ══════════════ SCENARIO INTRO ══════════════ -->
   <div class="overlay" id="overlay-intro">
     <div class="overlay-card intro-card">
@@ -166,6 +218,7 @@
   <!-- ══════════════ GAME HUD ══════════════ -->
   <section class="screen" id="screen-game">
     <div class="game-hud">
+      <div id="hud-timer" class="hud-timer hidden" aria-live="off">2:00</div>
       <button class="hud-btn hidden" id="btn-leave" aria-label="Leave online match"
               title="Leave match (opponent wins)">✖</button>
       <button class="hud-btn" id="btn-pause" aria-label="Pause">⏸</button>

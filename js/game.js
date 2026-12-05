@@ -116,7 +116,8 @@ export class Game {
   }
 
   _allowPause() {
-    return this.mode === 'scenario' || this.mode === 'versus' || this.mode === 'exercise';
+    return ['scenario', 'versus', 'exercise', 'endless', 'timeattack',
+      'chain', 'puzzle', 'tournament'].includes(this.mode);
   }
 
   /* ================================================================ */
@@ -256,6 +257,26 @@ export class Game {
     $('#nav-exercise').addEventListener('click', () => { this.audio.select(); this._startExercise(); });
     $('#nav-options').addEventListener('click', () => { this.audio.select(); this._show('options'); });
     $('#nav-howto').addEventListener('click', () => { this.audio.select(); this._show('howto'); });
+    $('#nav-arcade').addEventListener('click', () => { this.audio.select(); this._show('arcade'); });
+
+    // arcade screen — every mode, explained, one tap away
+    $$('.arcade-card').forEach((card) => card.addEventListener('click', () => {
+      this.audio.unlock();
+      this.audio.select();
+      switch (card.dataset.mode) {
+        case 'scenario': this._show('scenario'); break;
+        case 'versus': this._show('versus'); break;
+        case 'online': this._show('online'); break;
+        case 'local': this._startLocal2P(); break;
+        case 'exercise': this._startExercise(); break;
+        case 'endless': this._startEndless(); break;
+        case 'timeattack': this._startTimeAttack(); break;
+        case 'chain': this._startChain(); break;
+        case 'puzzle': this._startPuzzle(); break;
+        case 'tournament': this._startTournament(); break;
+        default: break;
+      }
+    }));
 
     // online flow
     $('#btn-create').addEventListener('click', async () => {
@@ -532,6 +553,13 @@ export class Game {
     this._seenAtk = [0, 0];
     // leave button only exists for online matches
     $('#btn-leave')?.classList.toggle('hidden', this.mode !== 'online');
+    // countdown HUD only exists for time attack
+    this.modeTime = cfg.timeLimit ?? 0;
+    const timerEl = $('#hud-timer');
+    if (timerEl) {
+      timerEl.classList.toggle('hidden', this.mode !== 'timeattack');
+      if (this.mode === 'timeattack') this._updateTimerHud();
+    }
     $('#overlay-pause').classList.remove('show');
     $('#overlay-result').classList.remove('show');
     this._show('game');
@@ -572,6 +600,78 @@ export class Game {
         { name: 'P2', colors: 4, gravity: 60, gravityMin: 16, garbage: 0 },
       ],
     });
+  }
+
+  /* ---------------- arcade modes (genuinely distinct rules) --------------- */
+
+  /** Endless survival: gravity ramps forever, no opponent — outlast it. */
+  _startEndless() {
+    this._startMatch({
+      mode: 'endless',
+      boardOpts: [{
+        name: 'ENDLESS', colors: 5,
+        gravity: 60, gravityMin: 6, gravityRamp: 300, // ramps a step every 5s
+        garbage: 0,
+      }],
+    });
+  }
+
+  /** Time attack: 120s on the clock — biggest score before it hits zero. */
+  _startTimeAttack() {
+    this._startMatch({
+      mode: 'timeattack',
+      timeLimit: 120000,
+      boardOpts: [{
+        name: 'TIME ATTACK', colors: 5,
+        gravity: 46, gravityMin: 30, gravityRamp: 1e9, // steady clock pressure
+        garbage: 0,
+      }],
+    });
+  }
+
+  /** Chain challenge: build a 5-chain to win; top-out and you're done. */
+  _startChain() {
+    this._startMatch({
+      mode: 'chain',
+      goal: 5,
+      boardOpts: [{
+        name: 'CHAIN', colors: 4,
+        gravity: 52, gravityMin: 20, gravityRamp: 1e9,
+        garbage: 0,
+      }],
+    });
+  }
+
+  /** Puzzle — Garbage Dig: 6 rows of grey start buried; clear every one. */
+  _startPuzzle() {
+    this._startMatch({
+      mode: 'puzzle',
+      boardOpts: [{
+        name: 'GARBAGE DIG', colors: 5,
+        gravity: 55, gravityMin: 26, gravityRamp: 1e9,
+        garbage: 6,
+      }],
+    });
+  }
+
+  /** CPU Tournament: five rounds, CPU difficulty climbs each round. */
+  _startTournament() {
+    this.tournamentRound = 0;
+    this._startTournamentRound();
+  }
+
+  _startTournamentRound() {
+    const round = this.tournamentRound | 0;
+    const lv = CPU_LEVELS[Math.min(round, CPU_LEVELS.length - 1)];
+    this._startMatch({
+      mode: 'tournament',
+      boardOpts: [
+        { name: 'YOU', colors: lv.colors, gravity: lv.gravity, gravityMin: 14, garbage: 0 },
+        { name: `RIVAL ${round + 1}`, colors: lv.colors, gravity: lv.gravity, gravityMin: 14, garbage: lv.garbage },
+      ],
+      ai: { idx: 1, difficulty: lv.ai, noise: lv.noise },
+    });
+    this._banner(`ROUND ${round + 1} / 5`, lv.label, 1400);
   }
 
   _setupNet() {
@@ -985,6 +1085,16 @@ export class Game {
 
   _nextStage() {
     $('#overlay-result').classList.remove('show');
+    if (this.mode === 'tournament') {
+      this.tournamentRound = (this.tournamentRound | 0) + 1;
+      if (this.tournamentRound < 5) {
+        this.audio.select();
+        this._startTournamentRound();
+      } else {
+        this._quitToMenu();
+      }
+      return;
+    }
     const next = (this.cfg.stage ?? -1) + 1;
     if (this.mode === 'scenario' && next < STAGES.length) {
       const s = STAGES[next];
@@ -1024,7 +1134,7 @@ export class Game {
     } else if (this.screen === 'title' || this.screen === 'menu' ||
                this.screen === 'scenario' || this.screen === 'versus' ||
                this.screen === 'online' || this.screen === 'options' ||
-               this.screen === 'howto') {
+               this.screen === 'howto' || this.screen === 'arcade') {
       this._drawIdle(now);
     }
   }
@@ -1040,6 +1150,9 @@ export class Game {
     // AI turns (local modes)
     if (m.boards.length > 1 && this.aiState[1]) this._driveAI(1, dt);
 
+    // arcade mode rules: clock, goals, dig-out
+    this._tickArcade(dt);
+
     this.acc += dt;
     let steps = 0;
     while (this.acc >= TICK_MS && steps < 5) {
@@ -1049,6 +1162,52 @@ export class Game {
       if (m.finished) break;
     }
     if (m.finished && !this.resultShown) this._afterFinish();
+  }
+
+  /** Per-mode win/lose rules that run alongside the normal simulation. */
+  _tickArcade(dt) {
+    if (this.resultShown || !this.match || !this.started) return;
+    const b = this.match.boards[0];
+    if (!b || b.phase === 'over') return;
+
+    if (this.mode === 'timeattack') {
+      this.modeTime = Math.max(0, (this.modeTime ?? 0) - dt);
+      this._updateTimerHud();
+      if (this.modeTime <= 0) {
+        this._finish(0); // clock hit zero — the run ends with your score
+        return;
+      }
+    }
+
+    if (this.mode === 'chain') {
+      const chain = Math.max(b.chainCount || 0, (b.resolve && b.resolve.chainCount) || 0);
+      if (chain >= (this.cfg?.goal ?? 5)) {
+        this._finish(0); // goal chain reached — win
+        return;
+      }
+    }
+
+    if (this.mode === 'puzzle') {
+      if (this._garbageCount(b) === 0) {
+        this._finish(0); // every grey bean dug out — win
+        return;
+      }
+    }
+  }
+
+  _garbageCount(b) {
+    let n = 0;
+    for (let i = 0; i < b.grid.length; i++) if (b.grid[i] === 6) n++;
+    return n;
+  }
+
+  _updateTimerHud() {
+    const el = $('#hud-timer');
+    if (!el) return;
+    const ms = this.modeTime ?? 0;
+    const s = Math.ceil(ms / 1000);
+    el.textContent = `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+    el.classList.toggle('low', ms <= 15000);
   }
 
   _tickOnline(dt) {
@@ -1207,6 +1366,7 @@ export class Game {
     const m = this.match;
     this.resultShown = true;
     this.input.setEnabled(false);
+    $('#hud-timer')?.classList.add('hidden');
 
     let playerWon = false;
     let text = '', sub = '';
@@ -1234,6 +1394,38 @@ export class Game {
       sub = playerWon
         ? (this.mode === 'scenario' ? `${STAGES[this.cfg.stage].name} is scrap!` : 'You beat the CPU!')
         : 'Try again?';
+    } else if (this.mode === 'endless') {
+      text = 'GAME OVER';
+      sub = `Score ${m.boards[0].score.toLocaleString()} · survived ${m.boards[0].piecesPlaced} pieces`;
+      playerWon = false;
+    } else if (this.mode === 'timeattack') {
+      const dead = m.boards[0].phase === 'over';
+      playerWon = !dead;
+      text = dead ? 'GAME OVER' : "TIME'S UP!";
+      sub = dead ? 'Stack topped out' : `Score ${m.boards[0].score.toLocaleString()}`;
+    } else if (this.mode === 'chain') {
+      const goal = this.cfg?.goal ?? 5;
+      playerWon = m.boards[0].phase !== 'over';
+      text = playerWon ? `${goal}-CHAIN!` : 'NO CHAIN';
+      sub = playerWon ? 'Challenge cleared!' : `Needed a ${goal}-chain`;
+    } else if (this.mode === 'puzzle') {
+      playerWon = m.boards[0].phase !== 'over' && this._garbageCount(m.boards[0]) === 0;
+      text = playerWon ? 'DIG COMPLETE!' : 'BURIED!';
+      sub = playerWon ? 'Every grey bean cleared' : 'The garbage won this time';
+    } else if (this.mode === 'tournament') {
+      const foe = m.boards[1];
+      playerWon = foe && foe.phase === 'over';
+      const round = (this.tournamentRound | 0) + 1;
+      if (playerWon && round >= 5) {
+        text = 'CHAMPION!';
+        sub = 'Tournament cleared!';
+      } else if (playerWon) {
+        text = 'YOU WIN!';
+        sub = `Round ${round} of 5 down`;
+      } else {
+        text = 'ELIMINATED';
+        sub = `Went out in round ${round}`;
+      }
     } else {
       text = 'GAME OVER';
       sub = `Score ${m.boards[0].score.toLocaleString()}`;
@@ -1280,8 +1472,12 @@ export class Game {
         row.innerHTML = `<span>${b.name}</span><b>${b.score.toLocaleString()}</b>`;
         scores.appendChild(row);
       });
-      $('#btn-result-next').classList.toggle('hidden',
-        !(this.mode === 'scenario' && playerWon && this.cfg.stage < STAGES.length - 1));
+      const showNext =
+        (this.mode === 'scenario' && playerWon && this.cfg.stage < STAGES.length - 1) ||
+        (this.mode === 'tournament' && playerWon && (this.tournamentRound | 0) < 4);
+      const nextBtn = $('#btn-result-next');
+      nextBtn.classList.toggle('hidden', !showNext);
+      nextBtn.textContent = this.mode === 'tournament' ? 'NEXT ROUND ▶' : 'Next stage ▶';
       $('#overlay-result').classList.add('show');
     }, 1500);
   }

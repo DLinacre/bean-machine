@@ -473,6 +473,116 @@ section('Resume timeout → honest MATCH VOID (no winner)');
   game._quitToMenu();
 }
 
+section('Arcade screen: all modes listed with explanations');
+{
+  game._quitToMenu();
+  click('nav-arcade');
+  ok(activeScreen() === 'screen-arcade', 'arcade screen shown');
+  const cards = [...win.document.querySelectorAll('.arcade-card')];
+  ok(cards.length === 10, `10 mode cards (${cards.length})`);
+  ok(cards.every((c) => (c.querySelector('small')?.textContent || '').length > 20),
+    'every card explains its rules');
+  ok(cards.every((c) => c.dataset.mode), 'every card has a mode id');
+}
+
+section('Endless: gravity ramps over time');
+{
+  win.document.querySelector('.arcade-card[data-mode="endless"]').click();
+  ok(game.mode === 'endless', 'endless started from arcade card');
+  const g0 = game.match.boards[0].gravity;
+  pumpFrames(320); // gravityRamp = 300 ticks → one ramp step
+  ok(game.match.boards[0].gravity < g0, `gravity ramped ${g0} → ${game.match.boards[0].gravity}`);
+  game._quitToMenu();
+}
+
+section('Time attack: clock runs down, TIME’S UP ends the run');
+{
+  win.document.querySelector('.arcade-card[data-mode="timeattack"]').click();
+  ok(game.mode === 'timeattack', 'time attack started');
+  ok(!win.document.getElementById('hud-timer').classList.contains('hidden'), 'clock HUD visible');
+  const t0 = game.modeTime;
+  pumpFrames(60);
+  ok(game.modeTime < t0, `clock counting down (${Math.round(t0 - game.modeTime)}ms in 1s)`);
+  game.modeTime = 30; // nearly done
+  pumpFrames(3);
+  const title = await waitFor(() => {
+    const el = win.document.getElementById('result-title');
+    return el.textContent.includes('TIME') || el.textContent.includes('GAME OVER') ? el.textContent : null;
+  }, 6000);
+  ok(!!title && title.includes('TIME'), `clock expiry result (${title})`);
+  ok(win.document.getElementById('hud-timer').classList.contains('hidden'), 'clock hidden after run');
+  game._quitToMenu();
+}
+
+section('Chain challenge: 5-chain wins, top-out loses');
+{
+  win.document.querySelector('.arcade-card[data-mode="chain"]').click();
+  ok(game.mode === 'chain', 'chain challenge started');
+  game.match.boards[0].chainCount = 5; // engine chain tracking reached goal
+  pumpFrames(2);
+  const winTitle = await waitFor(() => {
+    const t = win.document.getElementById('result-title').textContent;
+    return t.includes('CHAIN') ? t : null;
+  }, 6000);
+  ok(!!winTitle, `5-chain victory (${winTitle})`);
+  game._quitToMenu();
+  // loss path: top out without a chain
+  win.document.querySelector('.arcade-card[data-mode="chain"]').click();
+  const b = game.match.boards[0];
+  for (let r = 1; r <= 12; r++) b.set(2, r, 6);
+  b.phase = 'over';
+  game.match.finished = true;
+  game.match.winner = -1;
+  pumpFrames(3);
+  const loseTitle = await waitFor(() => {
+    const t = win.document.getElementById('result-title').textContent;
+    return t.includes('NO CHAIN') || t.includes('BURIED') ? t : null;
+  }, 6000);
+  ok(!!loseTitle, `top-out defeat (${loseTitle})`);
+  game._quitToMenu();
+}
+
+section('Puzzle (Garbage Dig): starts buried, clearing greys wins');
+{
+  win.document.querySelector('.arcade-card[data-mode="puzzle"]').click();
+  ok(game.mode === 'puzzle', 'puzzle started');
+  const b = game.match.boards[0];
+  const g0 = game._garbageCount(b);
+  ok(g0 === 36, `starts with 6 buried rows (${g0} greys)`);
+  for (let i = 0; i < b.grid.length; i++) if (b.grid[i] === 6) b.grid[i] = 0;
+  pumpFrames(2);
+  const title = await waitFor(() => {
+    const t = win.document.getElementById('result-title').textContent;
+    return t.includes('DIG') || t.includes('BURIED') ? t : null;
+  }, 6000);
+  ok(!!title && title.includes('DIG'), `dig-out victory (${title})`);
+  game._quitToMenu();
+}
+
+section('CPU tournament: rounds climb, next round advances difficulty');
+{
+  win.document.querySelector('.arcade-card[data-mode="tournament"]').click();
+  ok(game.mode === 'tournament', 'tournament started');
+  ok((game.tournamentRound | 0) === 0, 'starts at round 1');
+  ok(game.aiState[1] && game.aiState[1].difficulty === 0, 'round 1 CPU is easiest');
+  // win round 1
+  const foe = game.match.boards[1];
+  for (let r = 1; r <= 12; r++) foe.set(2, r, 6);
+  foe.phase = 'over';
+  game.match.finished = true;
+  game.match.winner = 0;
+  pumpFrames(3);
+  await waitFor(() => win.document.getElementById('overlay-result').classList.contains('show'), 6000);
+  const title = win.document.getElementById('result-title').textContent;
+  ok(title.includes('YOU WIN'), `round won (${title})`);
+  const nextBtn = win.document.getElementById('btn-result-next');
+  ok(!nextBtn.classList.contains('hidden'), 'next round button offered');
+  nextBtn.click();
+  ok((game.tournamentRound | 0) === 1, 'advanced to round 2');
+  ok(game.aiState[1].difficulty === 1, 'round 2 CPU is harder');
+  game._quitToMenu();
+}
+
 section('Offline guard on online create/join');
 {
   click('nav-online');
