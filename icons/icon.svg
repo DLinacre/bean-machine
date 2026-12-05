@@ -1,0 +1,63 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <defs>
+    <radialGradient id="bg" cx="50%" cy="38%" r="70%">
+      <stop offset="0%" stop-color="#4b3494"/>
+      <stop offset="100%" stop-color="#241a52"/>
+    </radialGradient>
+    <radialGradient id="red" cx="34%" cy="28%" r="75%">
+      <stop offset="0%" stop-color="#ffb0b0"/>
+      <stop offset="55%" stop-color="#ff5a5a"/>
+      <stop offset="100%" stop-color="#d23737"/>
+    </radialGradient>
+    <radialGradient id="yellow" cx="34%" cy="28%" r="75%">
+      <stop offset="0%" stop-color="#ffeaa3"/>
+      <stop offset="55%" stop-color="#ffd23f"/>
+      <stop offset="100%" stop-color="#d9a800"/>
+    </radialGradient>
+    <radialGradient id="green" cx="34%" cy="28%" r="75%">
+      <stop offset="0%" stop-color="#b1f0c0"/>
+      <stop offset="55%" stop-color="#4cd964"/>
+      <stop offset="100%" stop-color="#2fa84a"/>
+    </radialGradient>
+    <radialGradient id="blue" cx="34%" cy="28%" r="75%">
+      <stop offset="0%" stop-color="#b7dbff"/>
+      <stop offset="55%" stop-color="#4da6ff"/>
+      <stop offset="100%" stop-color="#2b7fd4"/>
+    </radialGradient>
+  </defs>
+  <rect width="512" height="512" rx="96" fill="url(#bg)"/>
+  <!-- bean cluster -->
+  <g stroke="#1c1440" stroke-width="10">
+    <circle cx="180" cy="300" r="86" fill="url(#red)"/>
+    <circle cx="332" cy="300" r="86" fill="url(#blue)"/>
+    <circle cx="256" cy="170" r="86" fill="url(#yellow)"/>
+    <circle cx="256" cy="368" r="70" fill="url(#green)"/>
+  </g>
+  <!-- eyes -->
+  <g fill="#fff" stroke="#1c1440" stroke-width="6">
+    <ellipse cx="156" cy="286" rx="26" ry="30"/>
+    <ellipse cx="206" cy="286" rx="26" ry="30"/>
+    <ellipse cx="308" cy="286" rx="26" ry="30"/>
+    <ellipse cx="358" cy="286" rx="26" ry="30"/>
+    <ellipse cx="232" cy="156" rx="26" ry="30"/>
+    <ellipse cx="282" cy="156" rx="26" ry="30"/>
+    <ellipse cx="236" cy="356" rx="22" ry="25"/>
+    <ellipse cx="278" cy="356" rx="22" ry="25"/>
+  </g>
+  <g fill="#26243a">
+    <circle cx="160" cy="292" r="12"/>
+    <circle cx="210" cy="292" r="12"/>
+    <circle cx="312" cy="292" r="12"/>
+    <circle cx="362" cy="292" r="12"/>
+    <circle cx="236" cy="162" r="12"/>
+    <circle cx="286" cy="162" r="12"/>
+    <circle cx="240" cy="361" r="10"/>
+    <circle cx="282" cy="361" r="10"/>
+  </g>
+  <!-- smiles -->
+  <g fill="none" stroke="#1c1440" stroke-width="8" stroke-linecap="round">
+    <path d="M160 322 q20 18 40 0"/>
+    <path d="M312 322 q20 18 40 0"/>
+    <path d="M236 192 q20 18 40 0"/>
+  </g>
+</svg>
