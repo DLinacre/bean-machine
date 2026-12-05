@@ -11,6 +11,8 @@ export class Audio {
     this.musicOn = true;
     this.masterSfx = null;
     this.masterMusic = null;
+    this.sfxVol = 0.5;
+    this.musicVol = 0.32;
     this.musicTimer = null;
     this.step = 0;
     this.nextNoteTime = 0;
@@ -27,11 +29,10 @@ export class Audio {
     if (!AC) return;
     this.ctx = new AC();
     this.masterSfx = this.ctx.createGain();
-    this.masterSfx.gain.value = 0.5;
     this.masterSfx.connect(this.ctx.destination);
     this.masterMusic = this.ctx.createGain();
-    this.masterMusic.gain.value = 0.32;
     this.masterMusic.connect(this.ctx.destination);
+    this._applyVolumes();
     this.started = true;
     if (this.musicOn) this.startMusic();
   }
@@ -99,6 +100,29 @@ export class Audio {
 
   garbageWarn() { this._blip(180, 0.18, 'sawtooth', 0.4, 120); }
   garbageLand() { this._noise(0.25, 0.45, 500); this._blip(70, 0.2, 'triangle', 0.5, 45); }
+
+  /* ---------------- volumes (0..1) ---------------- */
+  setSfxVolume(v) {
+    this.sfxVol = Math.max(0, Math.min(1, v));
+    if (this.masterSfx) this.masterSfx.gain.value = this.sfxVol;
+  }
+  setMusicVolume(v) {
+    this.musicVol = Math.max(0, Math.min(1, v));
+    if (this.masterMusic) this.masterMusic.gain.value = this.musicVol;
+  }
+  /** Apply stored volumes to freshly created gain nodes (called from unlock). */
+  _applyVolumes() {
+    if (this.masterSfx) this.masterSfx.gain.value = this.sfxVol;
+    if (this.masterMusic) this.masterMusic.gain.value = this.musicVol;
+  }
+  /** Recover from browser autoplay suspension: resume ctx, restart music. */
+  recover() {
+    if (!this.ctx) return;
+    if (this.ctx.state === 'suspended') this.ctx.resume().catch(() => {});
+    if (this.started && this.musicOn && !this.musicTimer) {
+      try { this.startMusic(); } catch { /* next gesture */ }
+    }
+  }
   /* attack animation cues (synced to the big red bean / grey volley) */
   attackLaunch(big = false) {
     if (big) { this._blip(150, 0.4, 'sawtooth', 0.38, 760); this._noise(0.35, 0.16, 1400); }

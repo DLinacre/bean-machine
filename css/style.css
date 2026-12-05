@@ -606,3 +606,36 @@ html, body {
 @media (min-width: 700px) {
   .ctrl-grid { grid-template-columns: repeat(6, 1fr); }
 }
+
+/* ══════════════ options: volume / actions ══════════════ */
+.opt-sliders { display: flex; flex-direction: column; gap: 12px; margin: 16px 0 4px; }
+.opt-slider {
+  display: flex; align-items: center; gap: 12px;
+  font-weight: 700; color: var(--ink);
+}
+.opt-slider span { flex: 0 0 130px; font-size: 15px; }
+.opt-slider input[type='range'] {
+  flex: 1; accent-color: var(--mint); height: 32px; cursor: pointer;
+}
+.opt-actions { margin-top: 12px; }
+
+/* ══════════════ toast (SW update / errors) ══════════════ */
+.bm-toast {
+  position: fixed; left: 50%; bottom: calc(14px + env(safe-area-inset-bottom));
+  transform: translate(-50%, 16px);
+  display: flex; gap: 12px; align-items: center;
+  background: var(--ink, #243249); color: #fff;
+  padding: 12px 18px; border-radius: 14px;
+  box-shadow: var(--shadow); z-index: 400;
+  opacity: 0; pointer-events: none;
+  transition: opacity .22s ease, transform .22s ease;
+  max-width: min(92vw, 480px); font-size: 15px; text-align: left;
+}
+.bm-toast.show { opacity: 1; transform: translate(-50%, 0); pointer-events: auto; }
+.bm-toast button {
+  border: 0; border-radius: 10px; padding: 8px 14px;
+  background: var(--mint); color: var(--ink); font-weight: 800; cursor: pointer;
+}
+@media (prefers-reduced-motion: reduce) {
+  .bm-toast { transition: none; }
+}

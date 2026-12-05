@@ -103,6 +103,22 @@
         <li><button class="opt" id="opt-ghost"><span>Ghost landing preview</span><i></i></button></li>
         <li><button class="opt" id="opt-buttons"><span>On-screen control buttons</span><i></i></button></li>
       </ul>
+
+      <div class="opt-sliders">
+        <label class="opt-slider" for="vol-sfx">
+          <span>🔊 SFX volume</span>
+          <input type="range" id="vol-sfx" min="0" max="100" step="5" value="50">
+        </label>
+        <label class="opt-slider" for="vol-music">
+          <span>🎵 Music volume</span>
+          <input type="range" id="vol-music" min="0" max="100" step="5" value="32">
+        </label>
+      </div>
+
+      <div class="btn-row opt-actions">
+        <button class="btn" id="opt-soundtest">🎧 Sound test</button>
+        <button class="btn" id="opt-fullscreen">⛶ Fullscreen</button>
+      </div>
       <button class="btn ghost back-btn">◀ Menu</button>
     </div>
   </section>
@@ -127,8 +143,9 @@
         <div><b>Swipe ↑</b><span>rotate ↺</span></div>
         <div><b>Hold ↓</b><span>soft drop</span></div>
       </div>
-      <p class="kbd">Keyboard: ←/→ move · Z or ↑ CCW · X/Space CW · Shift slam · ↓ soft · P pause</p>
-      <p class="kbd">1P vs 2P: left half of screen = P1, right half = P2</p>
+      <p class="kbd">Keyboard (P1): ←/→ move · Z or ↑ CCW · X/Space CW · Shift slam · ↓ soft · P pause</p>
+      <p class="kbd">Keyboard (P2 in 1P vs 2P): A/D move · S soft · W or Q CCW · E CW · F slam</p>
+      <p class="kbd">1P vs 2P touch: landscape = left half P1 / right half P2 · portrait = top P2 board / bottom P1 board</p>
       <button class="btn ghost back-btn">◀ Menu</button>
     </div>
   </section>

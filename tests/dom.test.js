@@ -276,6 +276,105 @@ section('Result flow: force a win, overlay appears');
   ok(activeScreen() === 'screen-menu', 'returned to menu');
 }
 
+/* ---------------- input reliability (Prompt 6) ---------------- */
+section('Soft-drop key: press holds, release lifts (no stuck fast-drop)');
+{
+  game._quitToMenu();
+  click('nav-exercise');
+  pumpFrames(3);
+  win.dispatchEvent(new win.KeyboardEvent('keydown', { key: 'ArrowDown' }));
+  ok(game.input.softHeld.main === true, 'soft held while key down');
+  win.dispatchEvent(new win.KeyboardEvent('keyup', { key: 'ArrowDown' }));
+  ok(game.input.softHeld.main === false, 'soft released on keyup');
+}
+
+section('Pause while soft-dropping releases the hold');
+{
+  win.dispatchEvent(new win.KeyboardEvent('keydown', { key: 'ArrowDown' }));
+  ok(game.input.softHeld.main === true, 'soft held before pause');
+  click('btn-pause');
+  ok(game.paused === true, 'paused');
+  ok(game.input.softHeld.main === false, 'soft released by pause');
+  win.dispatchEvent(new win.KeyboardEvent('keyup', { key: 'ArrowDown' }));
+  click('btn-resume');
+  ok(game.paused === false, 'resumed');
+}
+
+section('On-screen buttons: press AND release cycle');
+{
+  const btn = [...win.document.querySelectorAll('.ctl-btn')].find((b) => b.dataset.act === 'D+');
+  ok(!!btn, 'D+ on-screen button exists');
+  btn.dispatchEvent(new win.Event('touchstart'));
+  ok(game._ctlHeld.has('D+') === true, 'button held after touchstart');
+  ok(game.match.boards[0].softDropping === true, 'soft engaged by on-screen button');
+  btn.dispatchEvent(new win.Event('touchend'));
+  ok(game._ctlHeld.has('D+') === false, 'button released on touchend');
+  ok(game.match.boards[0].softDropping === false, 'soft lifted by release');
+}
+
+section('Local 2P: zone resolver routes touch by orientation');
+{
+  game._quitToMenu();
+  game._startLocal2P();
+  pumpFrames(2);
+  ok(game.mode === 'local2p', 'local 2P match running');
+  // landscape: left half P1, right half P2
+  Object.defineProperty(win, 'innerWidth', { value: 844, configurable: true });
+  Object.defineProperty(win, 'innerHeight', { value: 390, configurable: true });
+  ok(game.input.zoneResolver(100, 200) === 'main', 'landscape left → P1');
+  ok(game.input.zoneResolver(700, 200) === 'foe', 'landscape right → P2');
+  // portrait: top = P2 board, bottom = P1 board
+  Object.defineProperty(win, 'innerWidth', { value: 390, configurable: true });
+  Object.defineProperty(win, 'innerHeight', { value: 844, configurable: true });
+  ok(game.input.zoneResolver(195, 2) === 'foe', 'portrait top → P2');
+  ok(game.input.zoneResolver(195, 800) === 'main', 'portrait bottom → P1');
+  // P2 keyboard zone
+  ok(game.input.keyZone('s') === 'foe', "P2 key 's' routes to P2");
+  ok(game.input.keyZone('ArrowDown') === 'main', 'P1 key routes to P1');
+}
+
+section('Typing in text fields is never captured as game input');
+{
+  const field = win.document.getElementById('join-code');
+  field.value = '';
+  const ev = new win.KeyboardEvent('keydown', { key: 's', bubbles: true, cancelable: true });
+  field.dispatchEvent(ev);
+  ok(ev.defaultPrevented === false, "letter 's' not preventDefault-ed in input");
+  ok(game.input.softHeld.main === false && game.input.softHeld.foe === false,
+    'no soft-drop engaged while typing');
+}
+
+section('Net message validation rejects malformed input');
+{
+  game.inputDelay = 8;
+  game.myIdx = 0;
+  game.inbox.length = 0;
+  game._onNet(null);
+  game._onNet('garbage');
+  game._onNet({ t: 'in', g: 'NaN', a: 'L' });
+  game._onNet({ t: 'in', g: 5, a: 'HACK' });
+  game._onNet({ t: 'offer', seed: -1, cfg: {} });
+  ok(game.inbox.length === 0, 'malformed messages dropped');
+  game._onNet({ t: 'in', g: 5, a: 'L' });
+  ok(game.inbox.length === 1 && game.inbox[0].a === 'L', 'valid input accepted');
+  game.inbox.length = 0;
+  game._quitToMenu();
+}
+
+section('Offline guard on online create/join');
+{
+  click('nav-online');
+  const nav = win.navigator;
+  const desc = Object.getOwnPropertyDescriptor(nav, 'onLine');
+  Object.defineProperty(nav, 'onLine', { value: false, configurable: true, ...(desc || {}) });
+  click('btn-create');
+  ok(/offline/i.test(game.onlineStatusText || ''), `create blocked offline (${game.onlineStatusText})`);
+  click('btn-join');
+  ok(/offline/i.test(game.onlineStatusText || ''), 'join blocked offline');
+  Object.defineProperty(nav, 'onLine', { value: true, configurable: true, ...(desc || {}) });
+  game._quitToMenu();
+}
+
 section('No exceptions accumulated across the whole run');
 {
   if (errors.length) {

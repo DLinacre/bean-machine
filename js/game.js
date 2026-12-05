@@ -88,8 +88,11 @@ export class Game {
     this._bindPause();
     window.addEventListener('resize', () => this.renderer.resize());
     document.addEventListener('visibilitychange', () => {
-      if (document.hidden && this.mode && !this.paused && this._allowPause()) {
-        this._setPaused(true);
+      if (document.hidden) {
+        if (this.mode && !this.paused && this._allowPause()) this._setPaused(true);
+      } else {
+        // returning: browsers suspend AudioContext while backgrounded
+        this.audio.recover();
       }
     });
 
@@ -241,6 +244,10 @@ export class Game {
     // online flow
     $('#btn-create').addEventListener('click', async () => {
       this.audio.unlock(); this.audio.select();
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+        this.onlineStatusText = "You're offline — online play needs an internet connection.";
+        this._renderOnline(); return;
+      }
       this._setupNet();
       try {
         const code = await this.net.createRoom();
@@ -254,6 +261,10 @@ export class Game {
     });
     $('#btn-join').addEventListener('click', async () => {
       this.audio.unlock(); this.audio.select();
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+        this.onlineStatusText = "You're offline — online play needs an internet connection.";
+        this._renderOnline(); return;
+      }
       const code = $('#join-code').value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 5);
       if (code.length < 5) { this.onlineStatusText = 'Enter the 5-character room code.'; this._renderOnline(); return; }
       this._setupNet();
@@ -281,6 +292,53 @@ export class Game {
     $('#opt-ghost').addEventListener('click', toggle('ghost'));
     $('#opt-buttons').addEventListener('click', toggle('buttons'));
 
+    // volume sliders — persisted, applied live
+    const bindVol = (id, key, apply) => {
+      const el = $(id);
+      if (!el) return;
+      el.value = String(this.options[key] ?? (key === 'volSfx' ? 50 : 32));
+      el.addEventListener('input', () => {
+        const v = Number(el.value);
+        this.options[key] = v;
+        store.set('options', this.options);
+        apply(v / 100);
+      });
+      apply((Number(el.value)) / 100);
+    };
+    bindVol('#vol-sfx', 'volSfx', (v) => this.audio.setSfxVolume(v));
+    bindVol('#vol-music', 'volMusic', (v) => this.audio.setMusicVolume(v));
+
+    // sound test: play a representative cue from every event category
+    $('#opt-soundtest')?.addEventListener('click', async () => {
+      this.audio.unlock();
+      const seq = [
+        () => this.audio.move(),
+        () => this.audio.rotate(),
+        () => this.audio.land(),
+        () => this.audio.pop(2, 2),
+        () => this.audio.chainUp(3),
+        () => this.audio.garbageWarn(),
+        () => this.audio.attackLaunch(true),
+        () => this.audio.attackImpact(true),
+        () => this.audio.win(),
+        () => this.audio.lose(),
+      ];
+      for (let i = 0; i < seq.length; i++) {
+        setTimeout(seq[i], i * 450);
+      }
+    });
+
+    // fullscreen (where supported — desktop + Android Chrome; iOS Safari has none)
+    $('#opt-fullscreen')?.addEventListener('click', async () => {
+      try {
+        if (document.fullscreenElement) await document.exitFullscreen();
+        else if (document.documentElement.requestFullscreen) {
+          await document.documentElement.requestFullscreen();
+        }
+        this.audio.select();
+      } catch { /* denied or unsupported */ }
+    });
+
     // pause / result overlays
     $('#btn-pause').addEventListener('click', () => {
       if (this.mode && this._allowPause()) this._setPaused(!this.paused);
@@ -291,17 +349,42 @@ export class Game {
     $('#btn-result-menu').addEventListener('click', () => this._quitToMenu());
     $('#btn-result-next').addEventListener('click', () => this._nextStage());
 
-    // on-screen button row
-    $$('.ctl-btn').forEach((b) => {
+    // on-screen button row — pointer events give press AND release on every
+    // touchscreen (soft-drop must lift on pointerup/cancel/lost-capture);
+    // touch+mouse fallback keeps desktop/jsdom working without duplicates
+    // (touchstart preventDefault suppresses emulated mouse events).
+    this._ctlHeld = new Set();
+    const bindBtn = (b) => {
       const act = b.dataset.act;
       const press = (e) => {
         e.preventDefault();
         this.audio.unlock();
+        if (this._ctlHeld.has(act)) return;
+        this._ctlHeld.add(act);
+        if (b.setPointerCapture && e.pointerId !== undefined) {
+          try { b.setPointerCapture(e.pointerId); } catch { /* synthetic */ }
+        }
         this._emit(act, 'main');
       };
+      const release = (e) => {
+        if (e && e.preventDefault) e.preventDefault();
+        if (!this._ctlHeld.has(act)) return;
+        this._ctlHeld.delete(act);
+        if (act === 'D+') this._emit('D-', 'main');
+      };
+      // bind pointer AND touch/mouse: devices fire one family or both —
+      // _ctlHeld dedupes so each press/release emits exactly once
+      b.addEventListener('pointerdown', press);
+      b.addEventListener('pointerup', release);
+      b.addEventListener('pointercancel', release);
+      b.addEventListener('lostpointercapture', release);
       b.addEventListener('touchstart', press, { passive: false });
+      b.addEventListener('touchend', release, { passive: false });
+      b.addEventListener('touchcancel', release);
       b.addEventListener('mousedown', press);
-    });
+      window.addEventListener('mouseup', release);
+    };
+    $$('.ctl-btn').forEach(bindBtn);
 
     // install prompt
     window.addEventListener('beforeinstallprompt', (e) => {
@@ -325,12 +408,23 @@ export class Game {
 
   _bindInput() {
     this.input = new Input(window, (action, zone) => this._emit(action, zone));
-    // split-screen zone resolver for local 2P
-    this.input.setZoneResolver((x) => {
-      if (this.mode === 'local2p' && this._splitVertical) {
-        return x < window.innerWidth / 2 ? 'main' : 'foe';
-      }
-      return 'main';
+    // Local 2P touch zones — computed LIVE so orientation changes apply
+    // immediately: landscape = left(P1)/right(P2); portrait = top(P2 board)/
+    // bottom(P1 board), split just below the foe board so the top of the
+    // player's own well never routes to P2.
+    this.input.setZoneResolver((x, y) => {
+      if (this.mode !== 'local2p') return 'main';
+      const w = window.innerWidth;
+      const h = window.innerHeight;
+      if (w > h) return x < w / 2 ? 'main' : 'foe';
+      const rects = this.renderer.layout('local2p');
+      const splitY = rects.foe ? rects.foe.y + rects.foe.h + 12 : h / 2;
+      return y < splitY ? 'foe' : 'main';
+    });
+    // Local 2P keyboard: P2 = A/D move · S soft · W CCW · E CW · F slam
+    this.input.setKeyZone((key) => {
+      if (this.mode !== 'local2p') return 'main';
+      return ['a', 'd', 's', 'w', 'q', 'e', 'f'].includes(key) ? 'foe' : 'main';
     });
   }
 
@@ -390,7 +484,6 @@ export class Game {
     this.renderer.resetFx();
     this._seenLock = [0, 0];
     this._seenAtk = [0, 0];
-    this._splitVertical = window.innerWidth > window.innerHeight;
     $('#overlay-pause').classList.remove('show');
     $('#overlay-result').classList.remove('show');
     this._show('game');
@@ -486,28 +579,48 @@ export class Game {
   }
 
   _onNet(msg) {
-    this.lastNetMsg = performance.now();
+    // validate: never let a malformed/hostile message corrupt the sim
+    if (!msg || typeof msg !== 'object' || typeof msg.t !== 'string') return;
+    const saneTick = (g) => Number.isFinite(g) && g >= 0 && g < 1e7;
     switch (msg.t) {
       case 'offer': {
+        if (!Number.isFinite(msg.seed) || msg.seed < 0 || msg.seed > 0xffffffff ||
+            !msg.cfg || typeof msg.cfg !== 'object') return;
+        this.lastNetMsg = performance.now();
         // guest received host config — ack with our rtt so delay can be sized
-        this.pendingOnlineConfig = { seed: msg.seed, cfg: msg.cfg };
+        this.pendingOnlineConfig = {
+          seed: msg.seed >>> 0,
+          cfg: {
+            colors: Math.min(5, Math.max(4, msg.cfg.colors | 0 || 5)),
+            gravity: Math.min(80, Math.max(20, msg.cfg.gravity | 0 || 52)),
+            gravityMin: Math.min(40, Math.max(8, msg.cfg.gravityMin | 0 || 14)),
+            garbage: 0,
+          },
+        };
         this.net.send({ t: 'ack', rtt: Math.round(this.net.rtt) });
         break;
       }
       case 'ack': {
+        this.lastNetMsg = performance.now();
         // host got guest ack → compute delay & start both sides
-        const rtt = Math.max(this.net.rtt, msg.rtt || 0);
+        const rtt = Math.max(this.net.rtt, Number.isFinite(msg.rtt) ? msg.rtt : 0);
         const delay = Math.max(6, Math.min(24, Math.ceil(rtt / 2 / (1000 / 60)) + 3));
         this.net.send({ t: 'go', delay });
         this._startOnlineMatch(delay, 'host');
         break;
       }
       case 'go': {
-        // guest starts with the host's parameters
-        this._startOnlineMatch(msg.delay, 'guest');
+        this.lastNetMsg = performance.now();
+        // guest starts with the host's parameters (clamp to sane range)
+        const delay = Math.max(6, Math.min(24, Number.isFinite(msg.delay) ? Math.round(msg.delay) : 8));
+        this._startOnlineMatch(delay, 'guest');
         break;
       }
       case 'in': {
+        if (!saneTick(msg.g)) return;
+        if (msg.a !== 'L' && msg.a !== 'R' && msg.a !== 'CW' && msg.a !== 'CCW' &&
+            msg.a !== 'D+' && msg.a !== 'D-' && msg.a !== 'SLAM') return;
+        this.lastNetMsg = performance.now();
         // remote input generated on their tick g → apply at g + delay on
         // OUR board copy of theirs (boards are [host, guest] on both peers)
         const remoteSide = 1 - (this.myIdx ?? 0);
@@ -516,16 +629,19 @@ export class Game {
         break;
       }
       case 'tick': {
+        if (!saneTick(msg.g)) return;
+        this.lastNetMsg = performance.now();
         // peer processed up to tick g — releases our hold window
         if (msg.g > this.remoteGenTick) this.remoteGenTick = msg.g;
         break;
       }
       case 'over': {
+        this.lastNetMsg = performance.now();
         // the sender's board died → we win
         if (!this.resultShown) this._finish(this.myIdx ?? 0);
         break;
       }
-      default: break;
+      default: break; // unknown types ignored (forward compatible)
     }
   }
 
@@ -564,6 +680,8 @@ export class Game {
 
   _setPaused(v) {
     if (!this.mode) return;
+    // lift soft-drop BEFORE the paused flag blocks emissions (stuck-fast-drop fix)
+    if (v) { this.input._releaseSoft(); this._ctlHeld?.clear(); }
     this.paused = v;
     $('#overlay-pause').classList.toggle('show', v);
     if (v) this.audio.select();
