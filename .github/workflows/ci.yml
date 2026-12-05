@@ -1,0 +1,50 @@
+name: CI
+
+on:
+  push:
+    branches:
+      - arena/d33c8b7f-bean-machine
+  pull_request:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: Static checks & test suites
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js LTS
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Static application integrity check
+        run: node tools/check-static.js
+
+      - name: Test — engine
+        run: node tests/engine.test.js
+
+      - name: Test — AI
+        run: node tests/ai.test.js
+
+      - name: Test — net lockstep
+        run: node tests/net.test.js
+
+      - name: Test — DOM smoke (jsdom)
+        run: node tests/dom.test.js

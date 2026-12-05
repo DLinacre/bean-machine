@@ -1,3 +1,21 @@
+**PLAY LATEST DEVELOPMENT BUILD**
+
+[https://bean-machine-git-arena-d33c8b7f-bean-machine-linacres-projects.vercel.app](https://bean-machine-git-arena-d33c8b7f-bean-machine-linacres-projects.vercel.app)
+
+**PRODUCTION VERSION**
+
+[https://bean-machine-eight.vercel.app](https://bean-machine-eight.vercel.app)
+
+**GITHUB SOURCE**
+
+[https://github.com/DLinacre/bean-machine](https://github.com/DLinacre/bean-machine)
+
+**VERCEL DASHBOARD**
+
+[https://vercel.com/linacres-projects/bean-machine](https://vercel.com/linacres-projects/bean-machine)
+
+---
+
 # 🫘 Bean Machine
 
 An original, fully-owned web game inspired by *Dr. Robotnik's Mean Bean Machine*
@@ -7,12 +25,14 @@ Sega assets — just the *gameplay rules*, faithfully recreated.
 
 ## ▶ Play it
 
-**https://bean-machine-eight.vercel.app**
+- **Development build** (latest changes): [bean-machine-git-arena-d33c8b7f-bean-machine-linacres-projects.vercel.app](https://bean-machine-git-arena-d33c8b7f-bean-machine-linacres-projects.vercel.app)
+- **Production** (stable): [bean-machine-eight.vercel.app](https://bean-machine-eight.vercel.app)
 
-Open that link on desktop or phone — it's an installable PWA (offline shell,
+Open a link on desktop or phone — it's an installable PWA (offline shell,
 touch controls). Or run it locally:
 
 ```bash
+npm install          # once, installs test dependencies (jsdom)
 npm run serve        # python3 -m http.server 8000
 # → http://localhost:8000
 ```
@@ -68,9 +88,13 @@ your **nuisance meter**; when it tops up, garbage beans rain on your opponent
 ## Tests
 
 ```bash
-npm install   # once, for jsdom (DOM smoke test only)
-npm test      # engine 38 · ai 11 · net 5 · dom 41  = 95 assertions
+npm install           # once, for jsdom (DOM smoke test only)
+npm run check:static  # static integrity: all JS/CSS/icons/manifest/SW files present
+npm test              # engine 38 · ai 11 · net 5 · dom 41  = 95 assertions
 ```
+
+CI (GitHub Actions) runs the static check and all four suites on every push to
+the development branch and every pull request targeting `main`.
 
 - `tests/engine.test.js` — rules, scoring, garbage, determinism.
 - `tests/ai.test.js` — legal moves, chain play, AI-vs-AI termination.
@@ -78,6 +102,8 @@ npm test      # engine 38 · ai 11 · net 5 · dom 41  = 95 assertions
   both must hash identically at every tick (zero, symmetric, asymmetric
   latency, and a 6000-tick match with garbage exchange).
 - `tests/dom.test.js` — jsdom smoke test of the full UI flow.
+- `tools/check-static.js` — static app integrity (file references, SW cache,
+  manifest icons, PNG dimensions).
 
 ## Credits
 

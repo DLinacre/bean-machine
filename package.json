@@ -10,6 +10,7 @@
     "test:ai": "node tests/ai.test.js",
     "test:net": "node tests/net.test.js",
     "test:dom": "node tests/dom.test.js",
+    "check:static": "node tools/check-static.js",
     "serve": "python3 -m http.server 8000"
   },
   "devDependencies": {
