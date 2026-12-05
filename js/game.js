@@ -1,0 +1,887 @@
+/* =========================================================================
+ * Bean Machine — game orchestration
+ * Screens, match loop (fixed 60Hz), AI turns, local 2P, online lockstep.
+ * ========================================================================= */
+
+import { Match, Board, mulberry32, TICK_MS, SPAWN_COL, TOP_ROW } from './engine.js';
+import { chooseMove } from './ai.js';
+import { Renderer } from './render.js';
+import { Input } from './input.js';
+import { Audio } from './audio.js';
+import { NetSession } from './net.js';
+
+const $ = (sel) => document.querySelector(sel);
+const $$ = (sel) => [...document.querySelectorAll(sel)];
+
+/* ---------------- scenario (13 original bosses, our own names) --------- */
+export const STAGES = [
+  { name: 'Cranky Cog',    title: 'Gate Grunt',     colors: 4, gravity: 66, ai: 0, noise: 90 },
+  { name: 'Bolt Bucket',   title: 'Scrap Scout',    colors: 4, gravity: 62, ai: 0, noise: 80 },
+  { name: 'Sprocket',      title: 'Gear Grinder',   colors: 4, gravity: 58, ai: 1, noise: 60 },
+  { name: 'Dusty Droid',   title: 'Dust Devil',     colors: 4, gravity: 54, ai: 1, noise: 50 },
+  { name: 'Gasket',        title: 'Seal Breaker',   colors: 5, gravity: 52, ai: 1, noise: 45 },
+  { name: 'Piston Pete',   title: 'Pressure Pro',   colors: 5, gravity: 50, ai: 2, noise: 35 },
+  { name: 'Rusty Rivet',   title: 'Fastener Fiend', colors: 5, gravity: 47, ai: 2, noise: 30 },
+  { name: 'Widget',        title: 'Whiz Kid',       colors: 5, gravity: 44, ai: 2, noise: 24 },
+  { name: 'Clutch',        title: 'Grip Master',    colors: 5, gravity: 41, ai: 3, noise: 18 },
+  { name: 'Flywheel',      title: 'Spin Doctor',    colors: 5, gravity: 38, ai: 3, noise: 14 },
+  { name: 'Torque',        title: 'Twist Terror',   colors: 5, gravity: 35, ai: 3, noise: 10 },
+  { name: 'Magneto Max',   title: 'Pole Puller',    colors: 5, gravity: 32, ai: 4, noise: 6 },
+  { name: 'OMEGA-0',       title: 'The Machine',    colors: 5, gravity: 29, ai: 4, noise: 3 },
+];
+
+const CPU_LEVELS = [
+  { label: 'Easiest', colors: 4, gravity: 66, ai: 0, noise: 90, garbage: 0 },
+  { label: 'Easy',    colors: 4, gravity: 60, ai: 1, noise: 55, garbage: 0 },
+  { label: 'Normal',  colors: 5, gravity: 52, ai: 2, noise: 30, garbage: 0 },
+  { label: 'Hard',    colors: 5, gravity: 44, ai: 3, noise: 16, garbage: 12 },
+  { label: 'Hardest', colors: 5, gravity: 36, ai: 4, noise: 5,  garbage: 24 },
+];
+
+const store = {
+  get(k, d) {
+    try { const v = localStorage.getItem('bm:' + k); return v === null ? d : JSON.parse(v); } catch { return d; }
+  },
+  set(k, v) {
+    try { localStorage.setItem('bm:' + k, JSON.stringify(v)); } catch { /* private mode */ }
+  },
+};
+
+export class Game {
+  constructor() {
+    this.canvas = $('#game-canvas');
+    this.renderer = new Renderer(this.canvas);
+    this.audio = new Audio();
+    this.screen = 'title';
+    this.mode = null;           // 'scenario' | 'versus' | 'exercise' | 'local2p' | 'online'
+    this.match = null;
+    this.aiState = [null, null];
+    this.acc = 0;
+    this.lastTime = 0;
+    this.running = false;
+    this.paused = false;
+    this.overlayUntil = 0;      // banner timer
+    this.overlayText = '';
+    this.overlaySub = '';
+    this.net = null;
+    this.netRole = null;
+    this.inputDelay = 6;
+    this.localGenTick = 0;      // tick we last generated an input on
+    this.remoteGenTick = 0;     // peer's last announced generation tick
+    this.inbox = [];            // remote inputs sorted by appTick
+    this.started = false;       // online: sim started
+    this.countdown = 0;
+    this.stage = store.get('stage', 0);
+    this.bestScore = store.get('best', 0);
+    this.options = store.get('options', {
+      sfx: true, music: true, ghost: true, buttons: false,
+    });
+    this.pendingOnlineConfig = null;
+    this.lastResult = null;
+
+    this.audio.sfxOn = this.options.sfx;
+    this.audio.musicOn = this.options.music;
+
+    this._bindUI();
+    this._bindInput();
+    this._bindPause();
+    window.addEventListener('resize', () => this.renderer.resize());
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden && this.mode && !this.paused && this._allowPause()) {
+        this._setPaused(true);
+      }
+    });
+
+    this._show('title');
+    requestAnimationFrame((t) => this._loop(t));
+  }
+
+  _allowPause() {
+    return this.mode === 'scenario' || this.mode === 'versus' || this.mode === 'exercise';
+  }
+
+  /* ================================================================ */
+  /* screens                                                          */
+
+  _show(name) {
+    this.screen = name;
+    $$('.screen').forEach((el) => el.classList.toggle('active', el.id === `screen-${name}`));
+    // refresh dynamic bits
+    if (name === 'menu') $('#menu-best').textContent = this.bestScore.toLocaleString();
+    if (name === 'scenario') this._renderScenario();
+    if (name === 'versus') this._renderVersus();
+    if (name === 'online') this._renderOnline();
+    if (name === 'options') this._renderOptions();
+  }
+
+  _renderScenario() {
+    const wrap = $('#stage-list');
+    wrap.innerHTML = '';
+    STAGES.forEach((s, i) => {
+      const btn = document.createElement('button');
+      btn.className = 'stage-btn' + (i <= this.stage ? '' : ' locked') + (i === this.stage ? ' current' : '');
+      btn.disabled = i > this.stage;
+      btn.innerHTML = `<span class="stage-num">${i + 1}</span>
+        <span class="stage-name">${i <= this.stage ? s.name : '???'}</span>
+        <span class="stage-title">${i <= this.stage ? s.title : 'locked'}</span>`;
+      btn.addEventListener('click', () => {
+        this.audio.unlock(); this.audio.select();
+        this._startMatch({
+          mode: 'scenario', stage: i,
+          boardOpts: [
+            { name: 'YOU', colors: s.colors, gravity: s.gravity, gravityMin: 14, garbage: 0 },
+            { name: s.name, colors: s.colors, gravity: s.gravity + 4, gravityMin: 16, garbage: 0 },
+          ],
+          ai: { idx: 1, difficulty: s.ai, noise: s.noise },
+        });
+      });
+      wrap.appendChild(btn);
+    });
+  }
+
+  _renderVersus() {
+    const wrap = $('#cpu-list');
+    wrap.innerHTML = '';
+    CPU_LEVELS.forEach((lv, i) => {
+      const btn = document.createElement('button');
+      btn.className = 'cpu-btn';
+      btn.innerHTML = `<b>${lv.label}</b><small>${lv.colors} colors · ${lv.garbage ? 'handicap start' : 'standard'}</small>`;
+      btn.addEventListener('click', () => {
+        this.audio.unlock(); this.audio.select();
+        this._startMatch({
+          mode: 'versus',
+          boardOpts: [
+            { name: 'YOU', colors: lv.colors, gravity: lv.gravity, gravityMin: 14, garbage: 0 },
+            { name: lv.label, colors: lv.colors, gravity: lv.gravity, gravityMin: 14, garbage: lv.garbage },
+          ],
+          ai: { idx: 1, difficulty: lv.ai, noise: lv.noise },
+        });
+      });
+      wrap.appendChild(btn);
+    });
+  }
+
+  _renderOnline() {
+    $('#online-code').textContent = this.net?.code || '—————';
+    $('#online-status').textContent = this.onlineStatusText || 'Create a room or join with a code.';
+    $('#online-leave').classList.toggle('hidden', !this.net);
+  }
+
+  _renderOptions() {
+    $('#opt-sfx').classList.toggle('on', this.options.sfx);
+    $('#opt-music').classList.toggle('on', this.options.music);
+    $('#opt-ghost').classList.toggle('on', this.options.ghost);
+    $('#opt-buttons').classList.toggle('on', this.options.buttons);
+  }
+
+  /* ================================================================ */
+  /* UI bindings                                                      */
+
+  _bindUI() {
+    $('#btn-start').addEventListener('click', () => {
+      this.audio.unlock(); this.audio.select(); this._show('menu');
+    });
+    $$('.back-btn').forEach((b) => b.addEventListener('click', () => {
+      this.audio.unlock(); this.audio.back(); this._show('menu');
+    }));
+    $('#nav-scenario').addEventListener('click', () => { this.audio.select(); this._show('scenario'); });
+    $('#nav-versus').addEventListener('click', () => { this.audio.select(); this._show('versus'); });
+    $('#nav-online').addEventListener('click', () => { this.audio.select(); this._show('online'); });
+    $('#nav-local').addEventListener('click', () => { this.audio.select(); this._startLocal2P(); });
+    $('#nav-exercise').addEventListener('click', () => { this.audio.select(); this._startExercise(); });
+    $('#nav-options').addEventListener('click', () => { this.audio.select(); this._show('options'); });
+    $('#nav-howto').addEventListener('click', () => { this.audio.select(); this._show('howto'); });
+
+    // online flow
+    $('#btn-create').addEventListener('click', async () => {
+      this.audio.unlock(); this.audio.select();
+      this._setupNet();
+      try {
+        const code = await this.net.createRoom();
+        this.onlineStatusText = `Room ${code} — share it with a friend!`;
+        this._renderOnline();
+        $('#online-wait').classList.add('show');
+      } catch {
+        this.onlineStatusText = 'Could not create room (network blocked?).';
+        this._renderOnline();
+      }
+    });
+    $('#btn-join').addEventListener('click', async () => {
+      this.audio.unlock(); this.audio.select();
+      const code = $('#join-code').value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 5);
+      if (code.length < 5) { this.onlineStatusText = 'Enter the 5-character room code.'; this._renderOnline(); return; }
+      this._setupNet();
+      this.onlineStatusText = `Joining ${code}…`;
+      this._renderOnline();
+      try { await this.net.joinRoom(code); } catch { /* handled via onState */ }
+    });
+    $('#online-leave').addEventListener('click', () => {
+      this.audio.back();
+      $('#online-wait').classList.remove('show');
+      this.net && this.net.close();
+      this.net = null;
+    });
+
+    // options toggles
+    const toggle = (key, after) => () => {
+      this.options[key] = !this.options[key];
+      store.set('options', this.options);
+      this.audio.unlock(); this.audio.select();
+      after && after();
+      this._renderOptions();
+    };
+    $('#opt-sfx').addEventListener('click', toggle('sfx', () => this.audio.setSfx(this.options.sfx)));
+    $('#opt-music').addEventListener('click', toggle('music', () => this.audio.setMusic(this.options.music)));
+    $('#opt-ghost').addEventListener('click', toggle('ghost'));
+    $('#opt-buttons').addEventListener('click', toggle('buttons'));
+
+    // pause / result overlays
+    $('#btn-pause').addEventListener('click', () => {
+      if (this.mode && this._allowPause()) this._setPaused(!this.paused);
+    });
+    $('#btn-resume').addEventListener('click', () => this._setPaused(false));
+    $('#btn-quit').addEventListener('click', () => this._quitToMenu());
+    $('#btn-again').addEventListener('click', () => this._restart());
+    $('#btn-result-menu').addEventListener('click', () => this._quitToMenu());
+    $('#btn-result-next').addEventListener('click', () => this._nextStage());
+
+    // on-screen button row
+    $$('.ctl-btn').forEach((b) => {
+      const act = b.dataset.act;
+      const press = (e) => {
+        e.preventDefault();
+        this.audio.unlock();
+        this._emit(act, 'main');
+      };
+      b.addEventListener('touchstart', press, { passive: false });
+      b.addEventListener('mousedown', press);
+    });
+
+    // install prompt
+    window.addEventListener('beforeinstallprompt', (e) => {
+      e.preventDefault();
+      this._installEvent = e;
+      $('#btn-install').classList.remove('hidden');
+    });
+    $('#btn-install').addEventListener('click', async () => {
+      if (!this._installEvent) return;
+      this._installEvent.prompt();
+      await this._installEvent.userChoice;
+      this._installEvent = null;
+      $('#btn-install').classList.add('hidden');
+    });
+
+    // PWA service worker
+    if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
+      navigator.serviceWorker.register('sw.js').catch(() => { /* dev mode */ });
+    }
+  }
+
+  _bindInput() {
+    this.input = new Input(window, (action, zone) => this._emit(action, zone));
+    // split-screen zone resolver for local 2P
+    this.input.setZoneResolver((x) => {
+      if (this.mode === 'local2p' && this._splitVertical) {
+        return x < window.innerWidth / 2 ? 'main' : 'foe';
+      }
+      return 'main';
+    });
+  }
+
+  _bindPause() {
+    window.addEventListener('bm:pause', () => {
+      if (this.mode && this._allowPause()) this._setPaused(!this.paused);
+    });
+  }
+
+  _emit(action, zone = 'main') {
+    if (!this.match || this.paused || !this.started) return;
+    if (zone === 'foe' && this.mode === 'local2p') {
+      this._applyInput(1, action);
+      return;
+    }
+    // online: tag with the NEXT tick to process; both peers apply it at
+    // gen + inputDelay (uniform input latency, deterministic lockstep).
+    if (this.mode === 'online' && this.net) {
+      const gen = this.localGenTick + 1;
+      this.inbox.push({ app: gen + this.inputDelay, a: action, side: this.myIdx ?? 0, done: false });
+      this.net.send({ t: 'in', g: gen, a: action });
+      return;
+    }
+    this._applyInput(0, action);
+  }
+
+  _applyInput(playerIdx, action) {
+    const b = this.match.boards[playerIdx];
+    if (!b) return;
+    const was = b.act(action);
+    if (was && (action === 'L' || action === 'R')) this.audio.move();
+    if (was && (action === 'CW' || action === 'CCW')) this.audio.rotate();
+    if (was && action === 'SLAM') this.audio.slam();
+  }
+
+  /* ================================================================ */
+  /* match lifecycle                                                  */
+
+  _startMatch(cfg) {
+    this.mode = cfg.mode;
+    this.cfg = cfg;
+    const seed = cfg.seed ?? (Math.floor(Math.random() * 0xffffffff) >>> 0);
+    this.seed = seed;
+    this.match = new Match({ seed, boardOpts: cfg.boardOpts });
+    this.aiState = [null, null];
+    if (cfg.ai) {
+      this.aiState[cfg.ai.idx] = { difficulty: cfg.ai.difficulty, noise: cfg.ai.noise ?? 50 };
+    }
+    this.paused = false;
+    this.started = true;
+    this.acc = 0;
+    this.inbox = [];
+    this.localGenTick = 0;
+    this.remoteGenTick = 0;
+    this.inputDelay = 6;
+    this.resultShown = false;
+    this._splitVertical = window.innerWidth > window.innerHeight;
+    $('#overlay-pause').classList.remove('show');
+    $('#overlay-result').classList.remove('show');
+    this._show('game');
+    this.input.setEnabled(true);
+    $('#controls-row').classList.toggle('hidden', !this.options.buttons);
+    this._banner(cfg.mode === 'scenario'
+      ? `STAGE ${cfg.stage + 1}`
+      : cfg.mode === 'versus' ? 'VS CPU' : cfg.mode.toUpperCase(),
+      cfg.mode === 'scenario' ? STAGES[cfg.stage].name : '', 90);
+    if (cfg.mode === 'scenario' || cfg.mode === 'versus') {
+      setTimeout(() => this.audio.countBeep(true), 500);
+    }
+  }
+
+  _startExercise() {
+    this._startMatch({
+      mode: 'exercise',
+      boardOpts: [
+        { name: 'PRACTICE', colors: 5, gravity: 70, gravityMin: 12, garbage: 0 },
+      ],
+    });
+  }
+
+  _startLocal2P() {
+    this._startMatch({
+      mode: 'local2p',
+      boardOpts: [
+        { name: 'P1', colors: 4, gravity: 60, gravityMin: 16, garbage: 0 },
+        { name: 'P2', colors: 4, gravity: 60, gravityMin: 16, garbage: 0 },
+      ],
+    });
+  }
+
+  _setupNet() {
+    if (this.net) { this.net.close(); this.net = null; }
+    this.net = new NetSession({
+      onState: (state, info) => {
+        if (state === 'waiting') {
+          this.onlineStatusText = `Waiting for player… room ${info}`;
+          this._renderOnline();
+        } else if (state === 'connected') {
+          this.onlineStatusText = 'Connected!';
+          this._renderOnline();
+          $('#online-wait').classList.remove('show');
+          this._beginHandshake();
+        } else if (state === 'disconnected') {
+          if (this.mode === 'online' && this.started) {
+            this._banner('OPPONENT LEFT', '', 1600);
+            setTimeout(() => this._finish(this.myIdx ?? 0), 1500);
+          } else {
+            this.onlineStatusText = 'Disconnected.';
+            this._renderOnline();
+          }
+        } else if (state === 'error') {
+          this.onlineStatusText = info === 'not-found'
+            ? 'Room not found — check the code.'
+            : `Connection error (${info}).`;
+          this._renderOnline();
+        }
+      },
+      onMessage: (msg) => this._onNet(msg),
+    });
+  }
+
+  /** Host decides seed & delay; both sides start together. */
+  _beginHandshake() {
+    if (this.netRole === 'guest' || this.net.role === 'guest') {
+      // guest just waits for 'go'
+      this.onlineStatusText = 'Starting…';
+      this._renderOnline();
+      return;
+    }
+    // host
+    const seed = Math.floor(Math.random() * 0xffffffff) >>> 0;
+    const cfg = {
+      colors: 5,
+      gravity: 52,
+      gravityMin: 14,
+      garbage: 0,
+    };
+    // host's own board + guest board (names filled after we know roles)
+    this.pendingOnlineConfig = { seed, cfg };
+    this.net.send({ t: 'offer', seed, cfg, rtt: Math.round(this.net.rtt) });
+  }
+
+  _onNet(msg) {
+    this.lastNetMsg = performance.now();
+    switch (msg.t) {
+      case 'offer': {
+        // guest received host config — ack with our rtt so delay can be sized
+        this.pendingOnlineConfig = { seed: msg.seed, cfg: msg.cfg };
+        this.net.send({ t: 'ack', rtt: Math.round(this.net.rtt) });
+        break;
+      }
+      case 'ack': {
+        // host got guest ack → compute delay & start both sides
+        const rtt = Math.max(this.net.rtt, msg.rtt || 0);
+        const delay = Math.max(6, Math.min(24, Math.ceil(rtt / 2 / (1000 / 60)) + 3));
+        this.net.send({ t: 'go', delay });
+        this._startOnlineMatch(delay, 'host');
+        break;
+      }
+      case 'go': {
+        // guest starts with the host's parameters
+        this._startOnlineMatch(msg.delay, 'guest');
+        break;
+      }
+      case 'in': {
+        // remote input generated on their tick g → apply at g + delay on
+        // OUR board copy of theirs (boards are [host, guest] on both peers)
+        const remoteSide = 1 - (this.myIdx ?? 0);
+        this.inbox.push({ app: msg.g + this.inputDelay, a: msg.a, side: remoteSide, done: false });
+        if (msg.g > this.remoteGenTick) this.remoteGenTick = msg.g;
+        break;
+      }
+      case 'tick': {
+        // peer processed up to tick g — releases our hold window
+        if (msg.g > this.remoteGenTick) this.remoteGenTick = msg.g;
+        break;
+      }
+      case 'over': {
+        // the sender's board died → we win
+        if (!this.resultShown) this._finish(this.myIdx ?? 0);
+        break;
+      }
+      default: break;
+    }
+  }
+
+  _startOnlineMatch(delay, role) {
+    this.netRole = role;
+    this.inputDelay = delay;
+    const seed = this.pendingOnlineConfig.seed;
+    const c = this.pendingOnlineConfig.cfg;
+    // boards are [host, guest] on BOTH peers; renderer shows mine big
+    this.myIdx = role === 'host' ? 0 : 1;
+    this._startMatch({
+      mode: 'online',
+      seed,
+      boardOpts: [
+        { name: role === 'host' ? 'YOU' : 'FRIEND', colors: c.colors, gravity: c.gravity, gravityMin: c.gravityMin, garbage: 0 },
+        { name: role === 'host' ? 'FRIEND' : 'YOU', colors: c.colors, gravity: c.gravity, gravityMin: c.gravityMin, garbage: 0 },
+      ],
+    });
+    // both peers start their tick counters at 0; the hold window keeps the
+    // counters within `delay` of each other despite the network offset.
+    this.simTick = 0;
+    this.localGenTick = 0;
+    this.remoteGenTick = 0;
+    this.inbox = [];
+    this.started = true;
+    this.lastNetMsg = performance.now();
+    this._banner('READY…', '', 900);
+    setTimeout(() => { if (this.mode === 'online') this._banner('GO!', '', 700); this.audio.countBeep(true); }, 1000);
+    $('#overlay-pause').classList.remove('show');
+    this._show('game');
+  }
+
+  _onNetOver() {
+    if (this.net && this.net.isOpen()) this.net.send({ t: 'over' });
+  }
+
+  _setPaused(v) {
+    if (!this.mode) return;
+    this.paused = v;
+    $('#overlay-pause').classList.toggle('show', v);
+    if (v) this.audio.select();
+  }
+
+  _quitToMenu() {
+    this.audio.back();
+    this.started = false;
+    this.mode = null;
+    this.match = null;
+    this.input.setEnabled(false);
+    if (this.net) { this.net.close(); this.net = null; }
+    $('#overlay-pause').classList.remove('show');
+    $('#overlay-result').classList.remove('show');
+    $('#online-wait').classList.remove('show');
+    this._show('menu');
+  }
+
+  _restart() {
+    $('#overlay-result').classList.remove('show');
+    const cfg = { ...this.cfg, seed: Math.floor(Math.random() * 0xffffffff) >>> 0 };
+    if (this.mode === 'online') {
+      // rematch: reuse handshake
+      this._beginHandshake();
+      return;
+    }
+    this._startMatch(cfg);
+  }
+
+  _nextStage() {
+    $('#overlay-result').classList.remove('show');
+    const next = (this.cfg.stage ?? -1) + 1;
+    if (this.mode === 'scenario' && next < STAGES.length) {
+      const s = STAGES[next];
+      this._startMatch({
+        mode: 'scenario', stage: next,
+        boardOpts: [
+          { name: 'YOU', colors: s.colors, gravity: s.gravity, gravityMin: 14, garbage: 0 },
+          { name: s.name, colors: s.colors, gravity: s.gravity + 4, gravityMin: 16, garbage: 0 },
+        ],
+        ai: { idx: 1, difficulty: s.ai, noise: s.noise },
+      });
+    } else {
+      this._quitToMenu();
+    }
+  }
+
+  _banner(text, sub = '', ms = 1200) {
+    this.overlayText = text;
+    this.overlaySub = sub;
+    this.overlayUntil = performance.now() + ms;
+  }
+
+  /* ================================================================ */
+  /* main loop                                                        */
+
+  _loop(now) {
+    requestAnimationFrame((t) => this._loop(t));
+    const dt = Math.min(100, now - (this.lastTime || now));
+    this.lastTime = now;
+
+    if (this.mode && this.match) {
+      if (!this.paused) this._tick(dt);
+      this._draw();
+      if (this.overlayUntil > now) {
+        this.renderer.banner(this.overlayText, this.overlaySub);
+      }
+    } else if (this.screen === 'title' || this.screen === 'menu' ||
+               this.screen === 'scenario' || this.screen === 'versus' ||
+               this.screen === 'online' || this.screen === 'options' ||
+               this.screen === 'howto') {
+      this._drawIdle(now);
+    }
+  }
+
+  _tick(dt) {
+    const m = this.match;
+
+    if (this.mode === 'online') {
+      this._tickOnline(dt);
+      return;
+    }
+
+    // AI turns (local modes)
+    if (m.boards.length > 1 && this.aiState[1]) this._driveAI(1, dt);
+
+    this.acc += dt;
+    let steps = 0;
+    while (this.acc >= TICK_MS && steps < 5) {
+      this.acc -= TICK_MS;
+      steps++;
+      this._stepMatch();
+      if (m.finished) break;
+    }
+    if (m.finished && !this.resultShown) this._afterFinish();
+  }
+
+  _tickOnline(dt) {
+    const m = this.match;
+    if (!this.started) return;
+
+    // connection liveness: no messages for 10s → declare loss
+    if (this.lastNetMsg && performance.now() - this.lastNetMsg > 10000) {
+      this.lastNetMsg = Infinity;
+      this._banner('CONNECTION LOST', '', 1600);
+      setTimeout(() => { if (!this.resultShown) this._finish(this.myIdx ?? 0); }, 1500);
+      return;
+    }
+
+    // hold if we'd outrun the peer's processed ticks beyond the delay
+    // window — this is what keeps both deterministic sims in lockstep.
+    const maxAhead = this.remoteGenTick + this.inputDelay;
+    if (this.simTick >= maxAhead) {
+      $('#net-stall').classList.add('show');
+      return;
+    }
+    $('#net-stall').classList.remove('show');
+
+    this.acc += dt;
+    let steps = 0;
+    while (this.acc >= TICK_MS && steps < 5 && this.simTick < maxAhead) {
+      this.acc -= TICK_MS;
+      steps++;
+      this.simTick++;
+      this.localGenTick = this.simTick;
+      // Apply all inputs scheduled for this tick. CRITICAL: canonical order —
+      // side 0 before side 1 (stable within a side). Locking can draw from
+      // the shared RNG mid-application, so both peers must apply in the
+      // exact same order or the simulations desync.
+      const due = this.inbox.filter((i) => !i.done && i.app <= this.simTick);
+      due.sort((a, b) => a.side - b.side);
+      for (const item of due) {
+        this._applyInput(item.side, item.a);
+        item.done = true;
+      }
+      if (this.inbox.length > 64) this.inbox = this.inbox.filter((i) => !i.done);
+      this._stepMatch();
+      // announce how far we've processed (releases the peer's hold)
+      this.net.send({ t: 'tick', g: this.simTick });
+      if (m.finished) break;
+    }
+
+    if (m.finished && !this.resultShown) {
+      const mine = m.boards[this.myIdx];
+      if (mine && mine.phase === 'over') this._onNetOver();
+      this._afterFinish();
+    }
+  }
+
+  _stepMatch() {
+    const m = this.match;
+    // track pops for audio BEFORE stepping (lastPops filled during step)
+    const before = m.boards.map((b) => b.score);
+    const pendingBefore = m.boards.map((b) => b.pendingNuisance);
+    const chainBefore = m.boards.map((b) => (b.resolve ? b.resolve.chainCount : 0));
+
+    m.step();
+
+    for (let i = 0; i < m.boards.length; i++) {
+      const b = m.boards[i];
+      // sound: score jumped → a pop happened
+      if (b.score > before[i]) {
+        const chain = b.resolve ? b.resolve.chainCount || 1 : 1;
+        this.audio.pop(chain);
+        if (chain >= 2 && chain > (chainBefore[i] || 0)) this.audio.chainUp(chain);
+        this.renderer.burstPops(b, this._rectFor(i));
+      }
+      if (b.pendingNuisance > pendingBefore[i]) this.audio.garbageWarn();
+      if (b.shake === 8) this.audio.garbageLand(); // garbage just landed
+      if (b.phase === 'over' && m.boards.length > 1) {
+        // handled by match finish
+      }
+    }
+  }
+
+  _driveAI(idx, dt) {
+    const b = this.match.boards[idx];
+    const cfg = this.aiState[idx];
+    if (!cfg || !b || b.phase === 'over') return;
+    if (!b.pair) { this.aiState[idx].plan = null; return; }
+
+    let st = this.aiState[idx];
+    if (!st.plan || st.plan.placed !== b.piecesPlaced) {
+      const mv = chooseMove(b, {
+        difficulty: cfg.difficulty,
+        rand: mulberry32((this.seed ^ (b.piecesPlaced * 2654435761)) >>> 0),
+      });
+      if (!mv) return;
+      st.plan = {
+        placed: b.piecesPlaced,
+        col: mv.col, rot: mv.rot,
+        wait: mv.think + (cfg.noise ? Math.floor((cfg.noise / 90) * Math.random() * 300) : 0),
+        step: 0,
+      };
+      return;
+    }
+
+    const plan = st.plan;
+    if (plan.wait > 0) { plan.wait -= dt; return; }
+    plan.step += dt;
+    if (plan.step < 55) return; // human-ish cadence ~1 action / 55ms
+    plan.step = 0;
+
+    const pair = b.pair;
+    const cur = pair.rot;
+    if (cur !== plan.rot) {
+      const cw = (plan.rot - cur + 4) % 4;
+      const ccw = (cur - plan.rot + 4) % 4;
+      this._applyInput(idx, cw <= ccw ? 'CW' : 'CCW');
+      return;
+    }
+    if (pair.pivotCol < plan.col) { this._applyInput(idx, 'R'); return; }
+    if (pair.pivotCol > plan.col) { this._applyInput(idx, 'L'); return; }
+    this._applyInput(idx, 'SLAM');
+    plan.placed = -1; // force re-plan after this lock
+  }
+
+  /* ================================================================ */
+  /* finish & results                                                 */
+
+  _afterFinish() {
+    const m = this.match;
+    this.resultShown = true;
+    this.input.setEnabled(false);
+
+    let playerWon = false;
+    let text = '', sub = '';
+
+    if (this.mode === 'online') {
+      const mine = m.boards[this.myIdx];
+      playerWon = mine && mine.phase !== 'over';
+      text = playerWon ? 'YOU WIN!' : 'YOU LOSE';
+      sub = 'Rematch?';
+    } else if (this.mode === 'local2p') {
+      const aDead = m.boards[0].phase === 'over';
+      const bDead = m.boards[1].phase === 'over';
+      if (aDead && bDead) { text = 'DRAW!'; sub = 'So close!'; }
+      else if (bDead) { text = 'P1 WINS!'; sub = 'Player 1 takes it'; playerWon = true; }
+      else { text = 'P2 WINS!'; sub = 'Player 2 takes it'; }
+    } else if (this.mode === 'scenario' || this.mode === 'versus') {
+      const foe = m.boards[1];
+      playerWon = foe && foe.phase === 'over';
+      text = playerWon ? 'VICTORY!' : 'DEFEATED';
+      sub = playerWon
+        ? (this.mode === 'scenario' ? `${STAGES[this.cfg.stage].name} is scrap!` : 'You beat the CPU!')
+        : 'Try again?';
+    } else {
+      text = 'GAME OVER';
+      sub = `Score ${m.boards[0].score.toLocaleString()}`;
+    }
+
+    if (playerWon) this.audio.win(); else this.audio.lose();
+
+    // progress & high scores
+    const myScore = m.boards[this.myIdx ?? 0]?.score ?? 0;
+    if (myScore > this.bestScore) {
+      this.bestScore = myScore;
+      store.set('best', myScore);
+    }
+    if (this.mode === 'scenario' && playerWon && this.cfg.stage === this.stage && this.stage < STAGES.length - 1) {
+      this.stage = this.cfg.stage + 1;
+      store.set('stage', this.stage);
+    }
+
+    this._banner(text, sub, 1400);
+
+    setTimeout(() => {
+      $('#result-title').textContent = text;
+      $('#result-sub').textContent = sub;
+      const scores = $('#result-scores');
+      scores.innerHTML = '';
+      this.match.boards.forEach((b) => {
+        const row = document.createElement('div');
+        row.className = 'score-row';
+        row.innerHTML = `<span>${b.name}</span><b>${b.score.toLocaleString()}</b>`;
+        scores.appendChild(row);
+      });
+      $('#btn-result-next').classList.toggle('hidden',
+        !(this.mode === 'scenario' && playerWon && this.cfg.stage < STAGES.length - 1));
+      $('#overlay-result').classList.add('show');
+    }, 1500);
+  }
+
+  _finish(winnerIdx) {
+    if (this.resultShown) return;
+    // synthesize finish for disconnect scenarios
+    if (this.match && this.match.boards[winnerIdx]) {
+      const loser = this.match.boards[1 - winnerIdx];
+      if (loser) loser.phase = 'over';
+      this.match.finished = true;
+      this.match.winner = winnerIdx;
+      this._afterFinish();
+    }
+  }
+
+  /* ================================================================ */
+  /* drawing                                                          */
+
+  _rectFor(boardIdx) {
+    const mode = this.mode === 'local2p' ? 'local2p'
+      : (this.mode === 'versus' || this.mode === 'scenario' || this.mode === 'online') ? 'versus'
+      : 'solo';
+    const rects = this.renderer.layout(mode);
+    // which index is "main" (big) on this peer?
+    const mainIdx = this.mode === 'online' ? (this.myIdx ?? 0) : 0;
+    if (boardIdx === mainIdx) return rects.main;
+    return rects.foe || rects.main;
+  }
+
+  _draw() {
+    const r = this.renderer;
+    r.clear();
+    const m = this.match;
+    const mode = this.mode === 'local2p' ? 'local2p'
+      : (this.mode === 'versus' || this.mode === 'scenario' || this.mode === 'online') ? 'versus'
+      : 'solo';
+    const rects = r.layout(mode);
+    const mainIdx = this.mode === 'online' ? (this.myIdx ?? 0) : 0;
+    const foeIdx = 1 - mainIdx;
+
+    // my board
+    const mine = m.boards[mainIdx];
+    const myRect = rects.main;
+    r.drawBoard(mine, myRect, {
+      active: true,
+      shake: true,
+      danger: mine.heightOf(SPAWN_COL) >= 9,
+    });
+    r.burstPops(mine, myRect);
+    r.drawPending(mine, myRect);
+    r.drawHud(mine, myRect, mine.name);
+    r.drawNext(mine, myRect.x + myRect.w + 10, myRect.y + 6, myRect.cell);
+
+    // foe board
+    if (rects.foe && m.boards[foeIdx]) {
+      const foe = m.boards[foeIdx];
+      r.drawBoard(foe, rects.foe, { shake: true, danger: foe.heightOf(SPAWN_COL) >= 9 });
+      r.burstPops(foe, rects.foe);
+      r.drawPending(foe, rects.foe);
+      r.drawHud(foe, rects.foe, foe.name);
+      r.drawNext(foe, rects.foe.x + rects.foe.w + 8, rects.foe.y + 4, rects.foe.cell);
+    }
+
+    // mode chip
+    r.drawModeChip?.();
+    this._drawChip();
+  }
+
+  _drawChip() {
+    const ctx = this.renderer.ctx;
+    const label = {
+      scenario: `STAGE ${this.cfg.stage + 1}/13`,
+      versus: 'VS CPU',
+      exercise: 'EXERCISE',
+      local2p: '1P vs 2P',
+      online: `ONLINE · ${Math.round(this.net?.rtt || 0)}ms`,
+    }[this.mode] || '';
+    if (!label) return;
+    ctx.save();
+    ctx.font = '700 13px "Baloo 2", system-ui, sans-serif';
+    ctx.textAlign = 'right';
+    ctx.textBaseline = 'top';
+    ctx.fillStyle = 'rgba(255,255,255,0.65)';
+    ctx.fillText(label, this.renderer.w - 10, 8);
+    ctx.restore();
+  }
+
+  _drawIdle(now) {
+    const r = this.renderer;
+    r.clear();
+    // floating demo beans behind menus
+    const ctx = r.ctx;
+    for (let i = 0; i < 10; i++) {
+      const x = ((i * 173 + now * 0.03 * (1 + (i % 3))) % (r.w + 80)) - 40;
+      const y = r.h * (0.15 + ((i * 37) % 70) / 100) + Math.sin(now / 700 + i) * 18;
+      r.drawBean(x, y, 34 + (i % 3) * 10, (i % 5) + 1, { t: now / 16, seed: i, noEyes: false });
+    }
+  }
+}
