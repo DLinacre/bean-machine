@@ -16,27 +16,27 @@ const $$ = (sel) => [...document.querySelectorAll(sel)];
 
 /* ---------------- scenario (13 original bosses, our own names) --------- */
 export const STAGES = [
-  { name: 'Cranky Cog',    title: 'Gate Grunt',     colors: 4, gravity: 66, ai: 0, noise: 90 },
-  { name: 'Bolt Bucket',   title: 'Scrap Scout',    colors: 4, gravity: 62, ai: 0, noise: 80 },
-  { name: 'Sprocket',      title: 'Gear Grinder',   colors: 4, gravity: 58, ai: 1, noise: 60 },
-  { name: 'Dusty Droid',   title: 'Dust Devil',     colors: 4, gravity: 54, ai: 1, noise: 50 },
-  { name: 'Gasket',        title: 'Seal Breaker',   colors: 5, gravity: 52, ai: 1, noise: 45 },
-  { name: 'Piston Pete',   title: 'Pressure Pro',   colors: 5, gravity: 50, ai: 2, noise: 35 },
-  { name: 'Rusty Rivet',   title: 'Fastener Fiend', colors: 5, gravity: 47, ai: 2, noise: 30 },
-  { name: 'Widget',        title: 'Whiz Kid',       colors: 5, gravity: 44, ai: 2, noise: 24 },
-  { name: 'Clutch',        title: 'Grip Master',    colors: 5, gravity: 41, ai: 3, noise: 18 },
-  { name: 'Flywheel',      title: 'Spin Doctor',    colors: 5, gravity: 38, ai: 3, noise: 14 },
-  { name: 'Torque',        title: 'Twist Terror',   colors: 5, gravity: 35, ai: 3, noise: 10 },
-  { name: 'Magneto Max',   title: 'Pole Puller',    colors: 5, gravity: 32, ai: 4, noise: 6 },
-  { name: 'OMEGA-0',       title: 'The Machine',    colors: 5, gravity: 29, ai: 4, noise: 3 },
+  { name: 'Cranky Cog',    title: 'Gate Grunt',     colors: 4, gravity: 66, ai: 0, noise: 90, style: 'turtle' },
+  { name: 'Bolt Bucket',   title: 'Scrap Scout',    colors: 4, gravity: 62, ai: 0, noise: 80, style: 'rusher' },
+  { name: 'Sprocket',      title: 'Gear Grinder',   colors: 4, gravity: 58, ai: 1, noise: 60, style: 'balanced' },
+  { name: 'Dusty Droid',   title: 'Dust Devil',     colors: 4, gravity: 54, ai: 1, noise: 50, style: 'mason' },
+  { name: 'Gasket',        title: 'Seal Breaker',   colors: 5, gravity: 52, ai: 1, noise: 45, style: 'turtle' },
+  { name: 'Piston Pete',   title: 'Pressure Pro',   colors: 5, gravity: 50, ai: 2, noise: 35, style: 'rusher' },
+  { name: 'Rusty Rivet',   title: 'Fastener Fiend', colors: 5, gravity: 47, ai: 2, noise: 30, style: 'mason' },
+  { name: 'Widget',        title: 'Whiz Kid',       colors: 5, gravity: 44, ai: 2, noise: 24, style: 'balanced' },
+  { name: 'Clutch',        title: 'Grip Master',    colors: 5, gravity: 41, ai: 3, noise: 18, style: 'rusher' },
+  { name: 'Flywheel',      title: 'Spin Doctor',    colors: 5, gravity: 38, ai: 3, noise: 14, style: 'mason' },
+  { name: 'Torque',        title: 'Twist Terror',   colors: 5, gravity: 35, ai: 3, noise: 10, style: 'turtle' },
+  { name: 'Magneto Max',   title: 'Pole Puller',    colors: 5, gravity: 32, ai: 4, noise: 6, style: 'rusher' },
+  { name: 'OMEGA-0',       title: 'The Machine',    colors: 5, gravity: 29, ai: 4, noise: 3, style: 'balanced' },
 ];
 
 const CPU_LEVELS = [
-  { label: 'Easiest', colors: 4, gravity: 66, ai: 0, noise: 90, garbage: 0 },
-  { label: 'Easy',    colors: 4, gravity: 60, ai: 1, noise: 55, garbage: 0 },
-  { label: 'Normal',  colors: 5, gravity: 52, ai: 2, noise: 30, garbage: 0 },
-  { label: 'Hard',    colors: 5, gravity: 44, ai: 3, noise: 16, garbage: 12 },
-  { label: 'Hardest', colors: 5, gravity: 36, ai: 4, noise: 5,  garbage: 24 },
+  { label: 'Easiest', colors: 4, gravity: 66, ai: 0, noise: 90, garbage: 0, style: 'turtle' },
+  { label: 'Easy',    colors: 4, gravity: 60, ai: 1, noise: 55, garbage: 0, style: 'mason' },
+  { label: 'Normal',  colors: 5, gravity: 52, ai: 2, noise: 30, garbage: 0, style: 'balanced' },
+  { label: 'Hard',    colors: 5, gravity: 44, ai: 3, noise: 16, garbage: 12, style: 'rusher' },
+  { label: 'Hardest', colors: 5, gravity: 36, ai: 4, noise: 5,  garbage: 24, style: 'turtle' },
 ];
 
 const store = {
@@ -290,7 +290,7 @@ export class Game {
           { name: 'YOU', colors: st.colors, gravity: st.gravity, gravityMin: 14, garbage: 0 },
           { name: st.name, colors: st.colors, gravity: st.gravity + 4, gravityMin: 16, garbage: 0 },
         ],
-        ai: { idx: 1, difficulty: st.ai, noise: st.noise },
+        ai: { idx: 1, difficulty: st.ai, noise: st.noise, style: st.style || 'balanced' },
       });
     };
     $('#btn-intro-fight').onclick = go;
@@ -325,7 +325,8 @@ export class Game {
     CPU_LEVELS.forEach((lv, i) => {
       const btn = document.createElement('button');
       btn.className = 'cpu-btn';
-      btn.innerHTML = `<b>${lv.label}</b><small>${lv.colors} colors · ${lv.garbage ? 'handicap start' : 'standard'}</small>`;
+      const styleWord = { turtle: 'careful', rusher: 'aggressive', mason: 'flat-builder', balanced: 'steady' }[lv.style] || 'steady';
+      btn.innerHTML = `<b>${lv.label}</b><small>${lv.colors} colors · ${styleWord} · ${lv.garbage ? 'handicap start' : 'standard'}</small>`;
       btn.addEventListener('click', () => {
         this.audio.unlock(); this.audio.select();
         this._startMatch({
@@ -334,7 +335,7 @@ export class Game {
             { name: 'YOU', colors: lv.colors, gravity: lv.gravity, gravityMin: 14, garbage: 0 },
             { name: lv.label, colors: lv.colors, gravity: lv.gravity, gravityMin: 14, garbage: lv.garbage },
           ],
-          ai: { idx: 1, difficulty: lv.ai, noise: lv.noise },
+          ai: { idx: 1, difficulty: lv.ai, noise: lv.noise, style: lv.style || 'balanced' },
         });
       });
       wrap.appendChild(btn);
@@ -652,7 +653,7 @@ export class Game {
     this.match = new Match({ seed, boardOpts: cfg.boardOpts });
     this.aiState = [null, null];
     if (cfg.ai) {
-      this.aiState[cfg.ai.idx] = { difficulty: cfg.ai.difficulty, noise: cfg.ai.noise ?? 50 };
+      this.aiState[cfg.ai.idx] = { difficulty: cfg.ai.difficulty, noise: cfg.ai.noise ?? 50, style: cfg.ai.style || 'balanced' };
     }
     this.paused = false;
     this.started = true;
@@ -786,7 +787,7 @@ export class Game {
         { name: 'YOU', colors: lv.colors, gravity: lv.gravity, gravityMin: 14, garbage: 0 },
         { name: `RIVAL ${round + 1}`, colors: lv.colors, gravity: lv.gravity, gravityMin: 14, garbage: lv.garbage },
       ],
-      ai: { idx: 1, difficulty: lv.ai, noise: lv.noise },
+      ai: { idx: 1, difficulty: lv.ai, noise: lv.noise, style: lv.style || 'balanced' },
     });
     this._banner(`ROUND ${round + 1} / 5`, lv.label, 1400);
   }
@@ -1221,7 +1222,7 @@ export class Game {
           { name: 'YOU', colors: s.colors, gravity: s.gravity, gravityMin: 14, garbage: 0 },
           { name: s.name, colors: s.colors, gravity: s.gravity + 4, gravityMin: 16, garbage: 0 },
         ],
-        ai: { idx: 1, difficulty: s.ai, noise: s.noise },
+        ai: { idx: 1, difficulty: s.ai, noise: s.noise, style: s.style || 'balanced' },
       });
     } else {
       this._quitToMenu();
@@ -1455,6 +1456,7 @@ export class Game {
     if (!st.plan || st.plan.placed !== b.piecesPlaced) {
       const mv = chooseMove(b, {
         difficulty: cfg.difficulty,
+        style: cfg.style || 'balanced',
         rand: mulberry32((this.seed ^ (b.piecesPlaced * 2654435761)) >>> 0),
       });
       if (!mv) return;
