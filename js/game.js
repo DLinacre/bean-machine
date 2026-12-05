@@ -48,6 +48,37 @@ const store = {
   },
 };
 
+/* ---------------- progression: records, achievements, theme rewards ------- */
+const DEFAULT_PROGRESS = {
+  stages: [],   // per scenario stage: { best, cleared }
+  modes: {},    // per arcade mode bests / counters
+  stats: {
+    games: 0, wins: 0, timeMs: 0, biggestChain: 0,
+    attacksSent: 0, attacksReceived: 0, bestScore: 0,
+  },
+  achievements: {},      // id -> unlockedAt (ms)
+  themes: ['classic'],   // unlocked theme ids
+  theme: 'classic',
+};
+
+/** Achievements double as unlockable original visual rewards (themes). */
+const ACHIEVEMENTS = [
+  { id: 'first_win', name: 'First Blood', desc: 'Win any match', theme: 'sunset' },
+  { id: 'chain3', name: 'Triple Trouble', desc: 'Make a 3-chain' },
+  { id: 'chain5', name: 'Chain Reaction', desc: 'Make a 5-chain', theme: 'candy' },
+  { id: 'chain8', name: 'Unstoppable', desc: 'Make an 8-chain' },
+  { id: 'score50k', name: 'High Roller', desc: 'Score 50,000 in one game' },
+  { id: 'score100k', name: 'Century', desc: 'Score 100,000 in one game' },
+  { id: 'champion', name: 'Tournament Champ', desc: 'Clear the CPU tournament', theme: 'midnight' },
+  { id: 'scenario_clear', name: 'Scenario Master', desc: 'Clear all 13 stages', theme: 'forest' },
+  { id: 'dig_master', name: 'Garbage Gold', desc: 'Complete a Garbage Dig' },
+  { id: 'veteran', name: 'Regular', desc: 'Play 25 matches' },
+];
+const THEME_NAMES = {
+  classic: 'Classic', sunset: 'Sunset', candy: 'Candy',
+  midnight: 'Midnight', forest: 'Forest',
+};
+
 export class Game {
   constructor() {
     this.canvas = $('#game-canvas');
@@ -74,6 +105,10 @@ export class Game {
     this.countdown = 0;
     this.stage = store.get('stage', 0);
     this.bestScore = store.get('best', 0);
+    this.progress = this._loadProgress();
+    try {
+      document.documentElement.dataset.theme = this.progress.theme || 'classic';
+    } catch { /* no document in exotic embeds */ }
     this.options = store.get('options', {
       sfx: true, music: true, ghost: true, buttons: false,
     });
@@ -132,6 +167,79 @@ export class Game {
     if (name === 'versus') this._renderVersus();
     if (name === 'online') this._renderOnline();
     if (name === 'options') this._renderOptions();
+    if (name === 'stats') this._renderStats();
+  }
+
+  /** Statistics: high scores, personal record, achievements, theme rewards. */
+  _renderStats() {
+    const p = this.progress;
+    const fmtMs = (ms) => {
+      const s = Math.round(ms / 1000);
+      const h = Math.floor(s / 3600);
+      const m = Math.floor((s % 3600) / 60);
+      return h > 0 ? `${h}h ${m}m` : `${m}m ${s % 60}s`;
+    };
+    const cell = (label, value) =>
+      `<div class="stat-cell"><b>${value}</b><span>${label}</span></div>`;
+
+    // high scores per mode + scenario bests
+    const modeBest = (k, label) => {
+      const v = p.modes[k]?.best;
+      return v ? cell(label, v.toLocaleString()) : '';
+    };
+    const cleared = p.stages.filter((s) => s && s.cleared).length;
+    $('#stats-scores').innerHTML = [
+      p.stats.bestScore ? cell('Best score (any mode)', p.stats.bestScore.toLocaleString()) : '',
+      modeBest('endless', 'Endless best'),
+      modeBest('timeattack', 'Time attack best'),
+      p.modes.chain?.bestChain ? cell('Best chain', `${p.modes.chain.bestChain}-chain`) : '',
+      cell('Scenario stages cleared', `${cleared} / 13`),
+      p.modes.tournament?.bestRound ? cell('Tournament best round', `${p.modes.tournament.bestRound} / 5`) : '',
+      p.modes.tournament?.champions ? cell('Tournament titles', p.modes.tournament.champions) : '',
+      p.modes.puzzle?.wins ? cell('Garbage Digs cleared', p.modes.puzzle.wins) : '',
+    ].filter(Boolean).join('') || '<div class="stat-cell"><b>—</b><span>Play a match to set records</span></div>';
+
+    $('#stats-summary').innerHTML = [
+      cell('Matches played', p.stats.games),
+      cell('Wins', p.stats.wins),
+      cell('Time playing', fmtMs(p.stats.timeMs)),
+      cell('Biggest chain', `${p.stats.biggestChain}-chain`),
+      cell('Attacks sent', p.stats.attacksSent.toLocaleString()),
+      cell('Attacks survived', p.stats.attacksReceived.toLocaleString()),
+    ].join('');
+
+    $('#stats-achv').innerHTML = ACHIEVEMENTS.map((a) => {
+      const got = !!p.achievements[a.id];
+      return `<div class="achv${got ? '' : ' locked'}">
+        <b>${got ? '🏆' : '🔒'} ${a.name}</b><small>${a.desc}</small></div>`;
+    }).join('');
+
+    $('#stats-themes').innerHTML = Object.entries(THEME_NAMES).map(([id, label]) => {
+      const owned = p.themes.includes(id);
+      const active = p.theme === id;
+      const dots = id === 'classic'
+        ? '<i style="background:#4cd964"></i><i style="background:#4da6ff"></i><i style="background:#ffd23f"></i>'
+        : id === 'sunset'
+          ? '<i style="background:#ffb03f"></i><i style="background:#ff7a5c"></i><i style="background:#ffd166"></i>'
+          : id === 'candy'
+            ? '<i style="background:#ff8fd0"></i><i style="background:#7fffd4"></i><i style="background:#ffe066"></i>'
+            : id === 'midnight'
+              ? '<i style="background:#9fd0ff"></i><i style="background:#b388ff"></i><i style="background:#64ffda"></i>'
+              : '<i style="background:#f4e04d"></i><i style="background:#5cd97a"></i><i style="background:#8fe388"></i>';
+      return `<button class="theme-swatch${owned ? '' : ' locked'}${active ? ' active' : ''}"
+        data-theme-id="${id}" ${owned ? '' : 'disabled'}
+        aria-label="Theme ${label}${owned ? '' : ' (locked)'}">
+        <span>${owned ? (active ? '✓ ' : '') : '🔒 '}${label}</span>
+        <span class="dots">${dots}</span></button>`;
+    }).join('');
+    $$('#stats-themes .theme-swatch').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        if (btn.disabled) return;
+        this.audio.select();
+        this._applyTheme(btn.dataset.themeId);
+        this._renderStats();
+      });
+    });
   }
 
   _renderScenario() {
@@ -141,9 +249,16 @@ export class Game {
       const btn = document.createElement('button');
       btn.className = 'stage-btn' + (i <= this.stage ? '' : ' locked') + (i === this.stage ? ' current' : '');
       btn.disabled = i > this.stage;
+      const rec = this.progress?.stages?.[i];
+      const badge = rec && rec.cleared
+        ? `<span class="stage-best">✓ cleared${rec.best ? ` · ${rec.best.toLocaleString()}` : ''}</span>`
+        : rec && rec.best
+          ? `<span class="stage-best">best ${rec.best.toLocaleString()}</span>`
+          : '';
       btn.innerHTML = `<span class="stage-thumb">${i <= this.stage ? portraitMarkup(i) : `<span class="stage-num">${i + 1}</span>`}</span>
         <span class="stage-name">${i <= this.stage ? s.name : '???'}</span>
-        <span class="stage-title">${i <= this.stage ? s.title : 'locked'}</span>`;
+        <span class="stage-title">${i <= this.stage ? s.title : 'locked'}</span>
+        ${badge}`;
       btn.addEventListener('click', () => {
         this.audio.unlock(); this.audio.select();
         this._showIntro(i);
@@ -258,6 +373,7 @@ export class Game {
     $('#nav-options').addEventListener('click', () => { this.audio.select(); this._show('options'); });
     $('#nav-howto').addEventListener('click', () => { this.audio.select(); this._show('howto'); });
     $('#nav-arcade').addEventListener('click', () => { this.audio.select(); this._show('arcade'); });
+    $('#nav-stats').addEventListener('click', () => { this.audio.select(); this._show('stats'); });
 
     // arcade screen — every mode, explained, one tap away
     $$('.arcade-card').forEach((card) => card.addEventListener('click', () => {
@@ -555,6 +671,7 @@ export class Game {
     $('#btn-leave')?.classList.toggle('hidden', this.mode !== 'online');
     // countdown HUD only exists for time attack
     this.modeTime = cfg.timeLimit ?? 0;
+    this.matchStart = performance.now();
     const timerEl = $('#hud-timer');
     if (timerEl) {
       timerEl.classList.toggle('hidden', this.mode !== 'timeattack');
@@ -1134,7 +1251,8 @@ export class Game {
     } else if (this.screen === 'title' || this.screen === 'menu' ||
                this.screen === 'scenario' || this.screen === 'versus' ||
                this.screen === 'online' || this.screen === 'options' ||
-               this.screen === 'howto' || this.screen === 'arcade') {
+               this.screen === 'howto' || this.screen === 'arcade' ||
+               this.screen === 'stats') {
       this._drawIdle(now);
     }
   }
@@ -1284,6 +1402,10 @@ export class Game {
         if (chain >= 2 && chain > (chainBefore[i] || 0)) this.audio.chainUp(chain);
         this.renderer.burstPops(b, this._rectFor(i));
         if (chain >= 5) this.renderer.addShake(Math.min(6, chain - 3));
+        // progression: chain achievements from the human side(s)
+        const mine = this.mode === 'online' ? (this.myIdx ?? 0) : 0;
+        const isMine = this.mode === 'local2p' || i === mine;
+        if (isMine) this._noteChain(chain);
       }
       if (b.pendingNuisance > pendingBefore[i]) this.audio.garbageWarn();
       if (b.shake === 8) this.audio.garbageLand(); // garbage just landed
@@ -1302,6 +1424,12 @@ export class Game {
       if (this._seenAtk[i] !== b.attackSeq) {
         this._seenAtk[i] = b.attackSeq;
         const n = b.lastAttack ? b.lastAttack.n : 0;
+        // progression: attack counters (attackSeq = garbage delivered to i)
+        if (n > 0 && this.progress) {
+          const mine = this.mode === 'online' ? (this.myIdx ?? 0) : 0;
+          if (i === mine) this.progress.stats.attacksReceived += n;
+          else this.progress.stats.attacksSent += n;
+        }
         if (n > 0 && m.tick > 5) {
           const big = n >= 30;
           this.renderer.launchAttack({
@@ -1361,6 +1489,115 @@ export class Game {
 
   /* ================================================================ */
   /* finish & results                                                 */
+
+  /* ---------------- progression storage ---------------- */
+  _loadProgress() {
+    const p = store.get('progress', {});
+    return {
+      stages: Array.isArray(p.stages) ? p.stages : [],
+      modes: p.modes && typeof p.modes === 'object' ? p.modes : {},
+      stats: { ...DEFAULT_PROGRESS.stats, ...(p.stats && typeof p.stats === 'object' ? p.stats : {}) },
+      achievements: p.achievements && typeof p.achievements === 'object' ? p.achievements : {},
+      themes: Array.isArray(p.themes) && p.themes.length ? p.themes : ['classic'],
+      theme: typeof p.theme === 'string' ? p.theme : 'classic',
+    };
+  }
+
+  _saveProgress() {
+    store.set('progress', this.progress);
+  }
+
+  /** Unlock an achievement (idempotent) + its theme reward, with a toast. */
+  _unlock(id) {
+    const def = ACHIEVEMENTS.find((a) => a.id === id);
+    if (!def || this.progress.achievements[id]) return false;
+    this.progress.achievements[id] = Date.now();
+    if (def.theme && !this.progress.themes.includes(def.theme)) {
+      this.progress.themes.push(def.theme);
+    }
+    this._saveProgress();
+    try {
+      window.bmToast?.(`🏆 ${def.name} — ${def.desc}`, { durationMs: 5000 });
+    } catch { /* toasts optional */ }
+    return true;
+  }
+
+  _applyTheme(id) {
+    this.progress.theme = id;
+    this._saveProgress();
+    try { document.documentElement.dataset.theme = id; } catch { /* ignore */ }
+  }
+
+  /** Live chain achievements — called as resolutions complete. */
+  _noteChain(chain) {
+    if (!chain) return;
+    if (chain > this.progress.stats.biggestChain) {
+      this.progress.stats.biggestChain = chain;
+      this._saveProgress();
+    }
+    if (chain >= 3) this._unlock('chain3');
+    if (chain >= 5) this._unlock('chain5');
+    if (chain >= 8) this._unlock('chain8');
+  }
+
+  /** Persist records/stats after every finished match. */
+  _recordFinish(playerWon) {
+    const p = this.progress;
+    const m = this.match;
+    if (!m) return;
+    const mine = this.mode === 'online' ? (this.myIdx ?? 0) : 0;
+    const score = m.boards[mine]?.score ?? 0;
+    p.stats.games++;
+    if (playerWon) p.stats.wins++;
+    if (this.matchStart) p.stats.timeMs += Math.max(0, performance.now() - this.matchStart);
+    p.stats.bestScore = Math.max(p.stats.bestScore, score);
+
+    if (this.mode === 'scenario' && Number.isFinite(this.cfg?.stage)) {
+      const i = this.cfg.stage;
+      const rec = p.stages[i] || { best: 0, cleared: false };
+      rec.best = Math.max(rec.best || 0, score);
+      if (playerWon) rec.cleared = true;
+      p.stages[i] = rec;
+      if (rec.cleared) this._unlock('first_win');
+      if (p.stages.length >= 13 && p.stages.slice(0, 13).every((s) => s && s.cleared)) {
+        this._unlock('scenario_clear');
+      }
+    }
+
+    const mode = this.mode;
+    if (mode === 'endless' || mode === 'timeattack') {
+      const rec = p.modes[mode] || { best: 0 };
+      rec.best = Math.max(rec.best || 0, score);
+      p.modes[mode] = rec;
+    } else if (mode === 'chain') {
+      const rec = p.modes.chain || { bestChain: 0, wins: 0 };
+      rec.bestChain = Math.max(rec.bestChain || 0, m.boards[mine]?.chainCount || 0);
+      if (playerWon) rec.wins = (rec.wins || 0) + 1;
+      p.modes.chain = rec;
+    } else if (mode === 'puzzle') {
+      const rec = p.modes.puzzle || { wins: 0 };
+      if (playerWon) {
+        rec.wins = (rec.wins || 0) + 1;
+        this._unlock('dig_master');
+      }
+      p.modes.puzzle = rec;
+    } else if (mode === 'tournament') {
+      const round = (this.tournamentRound | 0) + 1;
+      const rec = p.modes.tournament || { champions: 0, bestRound: 0 };
+      rec.bestRound = Math.max(rec.bestRound || 0, playerWon ? round : round - 1);
+      if (playerWon && round >= 5) {
+        rec.champions = (rec.champions || 0) + 1;
+        this._unlock('champion');
+      }
+      p.modes.tournament = rec;
+    }
+
+    if (playerWon) this._unlock('first_win');
+    if (score >= 50000) this._unlock('score50k');
+    if (score >= 100000) this._unlock('score100k');
+    if (p.stats.games >= 25) this._unlock('veteran');
+    this._saveProgress();
+  }
 
   _afterFinish() {
     const m = this.match;
@@ -1430,6 +1667,8 @@ export class Game {
       text = 'GAME OVER';
       sub = `Score ${m.boards[0].score.toLocaleString()}`;
     }
+
+    if (!this.voidResult) this._recordFinish(playerWon);
 
     if (!this.voidResult) {
       if (playerWon) this.audio.win(); else this.audio.lose();

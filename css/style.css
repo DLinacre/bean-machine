@@ -679,3 +679,72 @@ html, body {
 @media (prefers-reduced-motion: reduce) {
   .hud-timer.low { animation: none; }
 }
+
+/* ══════════════ statistics screen ══════════════ */
+.stats-h { margin: 16px 0 8px; font-size: 15px; letter-spacing: .06em; opacity: .9; }
+.stats-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+  gap: 8px;
+}
+.stat-cell {
+  background: rgba(255, 255, 255, .08);
+  border: 1px solid rgba(255, 255, 255, .14);
+  border-radius: 12px; padding: 8px 10px;
+  display: flex; flex-direction: column; gap: 2px;
+}
+.stat-cell b { font-size: 18px; font-variant-numeric: tabular-nums; }
+.stat-cell span { font-size: 12px; opacity: .8; }
+.achv-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  gap: 8px;
+}
+.achv {
+  background: rgba(255, 255, 255, .08);
+  border: 1px solid rgba(255, 255, 255, .14);
+  border-radius: 12px; padding: 8px 10px;
+}
+.achv.locked { opacity: .45; filter: grayscale(.7); }
+.achv b { display: block; font-size: 14px; }
+.achv small { font-size: 12px; opacity: .85; }
+.theme-row { display: flex; flex-wrap: wrap; gap: 10px; }
+.theme-swatch {
+  border: 2px solid rgba(255, 255, 255, .3);
+  border-radius: 12px; padding: 8px 12px;
+  font: inherit; font-weight: 700; color: #fff; cursor: pointer;
+  display: flex; flex-direction: column; gap: 4px; align-items: flex-start;
+  min-width: 96px;
+}
+.theme-swatch .dots { display: flex; gap: 4px; }
+.theme-swatch .dots i { width: 12px; height: 12px; border-radius: 50%; display: block; }
+.theme-swatch.locked { opacity: .5; cursor: not-allowed; }
+.theme-swatch.active { border-color: var(--gold); box-shadow: 0 0 0 2px rgba(255, 210, 63, .4); }
+
+/* scenario cleared / best badges */
+.stage-best {
+  font-size: 11px; font-weight: 800; color: var(--mint);
+  display: block; text-align: center;
+}
+
+/* unlockable original UI themes (visual rewards) */
+html[data-theme='sunset'] {
+  --ink: #3b1024; --panel: rgba(86, 24, 46, .92);
+  --gold: #ffb03f; --pink: #ff7a5c; --mint: #ffd166; --sky: #ff9e6d;
+}
+html[data-theme='sunset'], html[data-theme='sunset'] body { background: #4a1533; }
+html[data-theme='candy'] {
+  --ink: #4a1040; --panel: rgba(120, 30, 100, .9);
+  --gold: #ffe066; --pink: #ff8fd0; --mint: #7fffd4; --sky: #a0e8ff;
+}
+html[data-theme='candy'], html[data-theme='candy'] body { background: #6b1f63; }
+html[data-theme='midnight'] {
+  --ink: #0d1030; --panel: rgba(12, 16, 48, .94);
+  --gold: #9fd0ff; --pink: #b388ff; --mint: #64ffda; --sky: #40c4ff;
+}
+html[data-theme='midnight'], html[data-theme='midnight'] body { background: #070a22; }
+html[data-theme='forest'] {
+  --ink: #10281a; --panel: rgba(16, 44, 28, .92);
+  --gold: #f4e04d; --pink: #a8e06c; --mint: #5cd97a; --sky: #8fe388;
+}
+html[data-theme='forest'], html[data-theme='forest'] body { background: #123322; }

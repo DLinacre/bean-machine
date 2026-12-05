@@ -583,6 +583,88 @@ section('CPU tournament: rounds climb, next round advances difficulty');
   game._quitToMenu();
 }
 
+section('Progression: records, achievements, stats screen, theme rewards');
+{
+  game._quitToMenu();
+  // seed a finished match worth of progress through the real code path
+  game.progress = game._loadProgress();
+  const p = game.progress;
+  p.stats.games = 0;
+  p.stats.wins = 0;
+  p.achievements = {};
+  p.themes = ['classic'];
+  p.theme = 'classic';
+  p.stages = [];
+  p.modes = {};
+
+  game._startMatch({
+    mode: 'endless',
+    boardOpts: [{ name: 'E', colors: 4, gravity: 60, gravityMin: 6, garbage: 0 }],
+  });
+  game.match.boards[0].score = 60000;
+  game.match.boards[0].phase = 'over';
+  game.match.finished = true;
+  game.match.winner = -1;
+  pumpFrames(3);
+  await waitFor(() => game.resultShown === true, 3000);
+  ok(p.stats.games === 1, 'games played recorded');
+  ok(p.stats.bestScore === 60000, `best score recorded (${p.stats.bestScore})`);
+  ok(!!p.modes.endless && p.modes.endless.best === 60000, 'endless mode best saved');
+  ok(!!p.achievements.score50k, '50k score achievement unlocked');
+  game._quitToMenu();
+
+  // scenario stage record + cleared badge
+  game._startMatch({
+    mode: 'scenario', stage: 0,
+    boardOpts: [
+      { name: 'YOU', colors: 4, gravity: 66, gravityMin: 14, garbage: 0 },
+      { name: 'Cranky Cog', colors: 4, gravity: 66, gravityMin: 14, garbage: 0 },
+    ],
+    ai: { idx: 1, difficulty: 0, noise: 90 },
+  });
+  game.match.boards[0].score = 12345;
+  const foe = game.match.boards[1];
+  for (let r = 1; r <= 12; r++) foe.set(2, r, 6);
+  foe.phase = 'over';
+  game.match.finished = true;
+  game.match.winner = 0;
+  pumpFrames(3);
+  await waitFor(() => game.resultShown === true, 3000);
+  ok(p.stages[0] && p.stages[0].cleared, 'stage 1 marked cleared');
+  ok(p.stages[0].best === 12345, 'stage 1 best score saved');
+  ok(!!p.achievements.first_win, 'first-win achievement unlocked');
+  game._quitToMenu();
+
+  // stats screen renders everything from the store
+  click('nav-stats');
+  ok(activeScreen() === 'screen-stats', 'stats screen shown');
+  const scores = win.document.getElementById('stats-scores').textContent;
+  ok(scores.includes('60,000'), 'high scores show the endless best');
+  const summary = win.document.getElementById('stats-summary').textContent;
+  ok(/Matches played/.test(summary) && /Biggest chain/.test(summary), 'personal record rendered');
+  const achv = win.document.querySelectorAll('#stats-achv .achv');
+  ok(achv.length === 10, `all 10 achievements listed (${achv.length})`);
+  ok(win.document.querySelectorAll('#stats-achv .achv.locked').length > 0,
+    'locked achievements visibly distinct');
+  ok(win.document.querySelector('.theme-swatch[data-theme-id="classic"]'),
+    'classic theme offered');
+  game._quitToMenu();
+
+  // scenario list shows the cleared badge
+  click('nav-scenario');
+  const badge = win.document.querySelector('#stage-list .stage-best');
+  ok(!!badge && badge.textContent.includes('cleared'), `scenario badge (${badge && badge.textContent.trim()})`);
+  game._quitToMenu();
+
+  // theme reward applies and persists
+  game._unlock('first_win'); // already unlocked — idempotent
+  game.progress.themes.push('sunset');
+  game._applyTheme('sunset');
+  ok(win.document.documentElement.dataset.theme === 'sunset', 'theme applied to <html>');
+  ok(game._loadProgress().theme === 'sunset', 'theme persisted to storage');
+  game._applyTheme('classic');
+}
+
 section('Offline guard on online create/join');
 {
   click('nav-online');
