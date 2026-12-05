@@ -120,6 +120,9 @@ export class Game {
 
     this._bindUI();
     this._bindInput();
+    // menus must be natively tappable/scrollable: gestures only run while a
+    // match is active (setEnabled(true) happens in _startMatch)
+    this.input.setEnabled(false);
     this._bindPause();
     window.addEventListener('resize', () => this.renderer.resize());
     document.addEventListener('visibilitychange', () => {
@@ -564,24 +567,33 @@ export class Game {
     };
     $$('.ctl-btn').forEach(bindBtn);
 
-    // install prompt
+    // install prompt (Chrome/Edge/Android). iOS Safari has no
+    // beforeinstallprompt — show the button with manual steps instead.
     window.addEventListener('beforeinstallprompt', (e) => {
       e.preventDefault();
       this._installEvent = e;
       $('#btn-install').classList.remove('hidden');
     });
-    $('#btn-install').addEventListener('click', async () => {
-      if (!this._installEvent) return;
-      this._installEvent.prompt();
-      await this._installEvent.userChoice;
-      this._installEvent = null;
-      $('#btn-install').classList.add('hidden');
-    });
-
-    // PWA service worker
-    if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
-      navigator.serviceWorker.register('sw.js').catch(() => { /* dev mode */ });
+    const isIOS = /iphone|ipad|ipod/i.test(navigator.userAgent) ||
+      (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+    if (isIOS) {
+      let standalone = false;
+      try { standalone = window.matchMedia('(display-mode: standalone)').matches; } catch { /* ignore */ }
+      if (!standalone) $('#btn-install').classList.remove('hidden');
     }
+    $('#btn-install').addEventListener('click', async () => {
+      if (this._installEvent) {
+        this._installEvent.prompt();
+        await this._installEvent.userChoice;
+        this._installEvent = null;
+        $('#btn-install').classList.add('hidden');
+        return;
+      }
+      // iOS (or prompt dismissed): explain the honest manual path
+      try {
+        window.bmToast?.('iPhone/iPad: tap Share → “Add to Home Screen”.', { durationMs: 7000 });
+      } catch { /* toast optional */ }
+    });
   }
 
   _bindInput() {

@@ -322,6 +322,35 @@ section('On-screen buttons: press AND release cycle');
   ok(game.match.boards[0].softDropping === false, 'soft lifted by release');
 }
 
+section('Touch never swallows UI taps (real-phone regression)');
+{
+  // helper: a cancelable touchstart carrying changedTouches (jsdom has none)
+  const mkTouch = (target) => {
+    const ev = new win.Event('touchstart', { cancelable: true, bubbles: true });
+    ev.changedTouches = [{ identifier: 9, clientX: 60, clientY: 60 }];
+    target.dispatchEvent(ev);
+    return ev;
+  };
+  // mid-match: game area still blocks browser defaults (no scroll/zoom)…
+  const stageEv = mkTouch(win.document.body);
+  ok(stageEv.defaultPrevented === true, 'game-area touch still swallowed while playing');
+  game.input.pointerZone.clear();
+  // …but taps on controls keep native touch → click synthesis
+  const pauseEv = mkTouch(win.document.getElementById('btn-pause'));
+  ok(pauseEv.defaultPrevented === false, 'tap on pause button NOT swallowed');
+  const ctl = [...win.document.querySelectorAll('.ctl-btn')].find((b) => b.dataset.act === 'L');
+  mkTouch(ctl);
+  ok(game.input.pointerZone.size === 0,
+    'on-screen control taps do not start a game gesture');
+  game.input.pointerZone.clear();
+  // outside matches gestures are off entirely → menus scroll/tap natively
+  game._quitToMenu();
+  ok(game.input.enabled === false, 'gestures disabled outside matches');
+  const menuEv = mkTouch(win.document.body);
+  ok(menuEv.defaultPrevented === false, 'menu touch NOT swallowed (page can scroll)');
+  game.input.pointerZone.clear();
+}
+
 section('Local 2P: zone resolver routes touch by orientation');
 {
   game._quitToMenu();

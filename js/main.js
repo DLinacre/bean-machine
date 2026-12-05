@@ -39,20 +39,26 @@ function toast(message, { action, onAction, durationMs } = {}) {
 window.bmToast = toast; // available to game.js for reconnection messages
 
 window.addEventListener('DOMContentLoaded', () => {
-  window.beanGame = new Game();
-
-  // ── last-resort error reporter (never breaks the loop; visible, not silent)
+  // ── last-resort error reporter: attach BEFORE boot so a constructor
+  // failure on any device shows a visible message instead of a dead page
   const reportError = (what) => {
     // eslint-disable-next-line no-console
     console.error('[bean-machine]', what);
     try {
-      toast(`Something went wrong — ${what && what.message ? what.message : what}`, { durationMs: 8000 });
+      toast(`Something went wrong — ${what && what.message ? what.message : what}`, { durationMs: 0 });
     } catch { /* toast itself failed; console already has it */ }
   };
   window.addEventListener('error', (e) => reportError(e.error || e.message));
   window.addEventListener('unhandledrejection', (e) => reportError(e.reason));
 
+  try {
+    window.beanGame = new Game();
+  } catch (err) {
+    reportError(err);
+  }
+
   // ── service worker: register + explicit update flow (no stuck caches)
+  // independent of Game boot so a broken boot can still receive fixes
   if ('serviceWorker' in navigator) {
     // first-ever visit has no controller — don't auto-reload those users
     const hadController = !!navigator.serviceWorker.controller;
