@@ -9,6 +9,7 @@ import { Renderer } from './render.js';
 import { Input } from './input.js';
 import { Audio } from './audio.js';
 import { NetSession } from './net.js';
+import { portraitMarkup } from './portraits.js';
 
 const $ = (sel) => document.querySelector(sel);
 const $$ = (sel) => [...document.querySelectorAll(sel)];
@@ -121,22 +122,67 @@ export class Game {
       const btn = document.createElement('button');
       btn.className = 'stage-btn' + (i <= this.stage ? '' : ' locked') + (i === this.stage ? ' current' : '');
       btn.disabled = i > this.stage;
-      btn.innerHTML = `<span class="stage-num">${i + 1}</span>
+      btn.innerHTML = `<span class="stage-thumb">${i <= this.stage ? portraitMarkup(i) : `<span class="stage-num">${i + 1}</span>`}</span>
         <span class="stage-name">${i <= this.stage ? s.name : '???'}</span>
         <span class="stage-title">${i <= this.stage ? s.title : 'locked'}</span>`;
       btn.addEventListener('click', () => {
         this.audio.unlock(); this.audio.select();
-        this._startMatch({
-          mode: 'scenario', stage: i,
-          boardOpts: [
-            { name: 'YOU', colors: s.colors, gravity: s.gravity, gravityMin: 14, garbage: 0 },
-            { name: s.name, colors: s.colors, gravity: s.gravity + 4, gravityMin: 16, garbage: 0 },
-          ],
-          ai: { idx: 1, difficulty: s.ai, noise: s.noise },
-        });
+        this._showIntro(i);
       });
       wrap.appendChild(btn);
     });
+  }
+
+  /** Scenario intro: portrait splash, then the fight starts. */
+  _showIntro(stageIdx) {
+    const s = STAGES[stageIdx];
+    const ov = $('#overlay-intro');
+    $('#intro-portrait').innerHTML = portraitMarkup(stageIdx, 'default');
+    $('#intro-stage').textContent = `STAGE ${stageIdx + 1} / 13`;
+    $('#intro-name').textContent = s.name;
+    $('#intro-title').textContent = s.title;
+    ov.classList.add('show');
+    this._introStage = stageIdx;
+    clearTimeout(this._introTimer);
+    const go = () => {
+      clearTimeout(this._introTimer);
+      ov.classList.remove('show');
+      if (this._introStage !== stageIdx) return;
+      this._introStage = null;
+      const st = STAGES[stageIdx];
+      this._startMatch({
+        mode: 'scenario', stage: stageIdx,
+        boardOpts: [
+          { name: 'YOU', colors: st.colors, gravity: st.gravity, gravityMin: 14, garbage: 0 },
+          { name: st.name, colors: st.colors, gravity: st.gravity + 4, gravityMin: 16, garbage: 0 },
+        ],
+        ai: { idx: 1, difficulty: st.ai, noise: st.noise },
+      });
+    };
+    $('#btn-intro-fight').onclick = go;
+    this._introTimer = setTimeout(go, 2800);
+  }
+
+  /** Switch the in-match opponent portrait expression (scenario only). */
+  _setFoeExpr(expr) {
+    const el = $('#foe-portrait');
+    if (!el || el.classList.contains('hidden')) return;
+    if (el.dataset.expr === expr) return;
+    el.dataset.expr = expr;
+    const svg = el.querySelector('svg');
+    if (svg) {
+      svg.setAttribute('class', `portrait expr-${expr}`);
+    }
+  }
+
+  _reactPortrait(expr, ms) {
+    if (this.mode !== 'scenario') return;
+    this._setFoeExpr(expr);
+    clearTimeout(this._portraitTimer);
+    this._portraitTimer = setTimeout(() => {
+      this._portraitTimer = null;
+      this._setFoeExpr('default');
+    }, ms);
   }
 
   _renderVersus() {
@@ -341,10 +387,22 @@ export class Game {
     this.remoteGenTick = 0;
     this.inputDelay = 6;
     this.resultShown = false;
+    this.renderer.resetFx();
+    this._seenLock = [0, 0];
+    this._seenAtk = [0, 0];
     this._splitVertical = window.innerWidth > window.innerHeight;
     $('#overlay-pause').classList.remove('show');
     $('#overlay-result').classList.remove('show');
     this._show('game');
+    // scenario: show the opponent portrait badge during the match
+    const fp = $('#foe-portrait');
+    if (cfg.mode === 'scenario') {
+      fp.innerHTML = portraitMarkup(cfg.stage, 'default');
+      fp.dataset.expr = 'default';
+      fp.classList.remove('hidden');
+    } else {
+      fp.classList.add('hidden');
+    }
     this.input.setEnabled(true);
     $('#controls-row').classList.toggle('hidden', !this.options.buttons);
     this._banner(cfg.mode === 'scenario'
@@ -672,11 +730,36 @@ export class Game {
         this.audio.pop(chain);
         if (chain >= 2 && chain > (chainBefore[i] || 0)) this.audio.chainUp(chain);
         this.renderer.burstPops(b, this._rectFor(i));
+        if (chain >= 5) this.renderer.addShake(Math.min(6, chain - 3));
       }
       if (b.pendingNuisance > pendingBefore[i]) this.audio.garbageWarn();
       if (b.shake === 8) this.audio.garbageLand(); // garbage just landed
-      if (b.phase === 'over' && m.boards.length > 1) {
-        // handled by match finish
+
+      // landing squash (cosmetic): new lock since last tick
+      if (this._seenLock[i] !== b.lockSeq) {
+        this._seenLock[i] = b.lockSeq;
+        if (b.lastLock) {
+          const cells = b.lastLock.cells.map(([c, r]) => [c, r]);
+          for (const f of b.lastFalls || []) cells.push([f.c, f.to]);
+          this.renderer.queueLand(b, cells);
+        }
+      }
+
+      // incoming attack → big red bean / grey volley animation
+      if (this._seenAtk[i] !== b.attackSeq) {
+        this._seenAtk[i] = b.attackSeq;
+        const n = b.lastAttack ? b.lastAttack.n : 0;
+        if (n > 0 && m.tick > 5) {
+          const big = n >= 30;
+          this.renderer.launchAttack({
+            fromRect: this._rectFor(1 - i),
+            toRect: this._rectFor(i),
+            n,
+            onLaunch: () => this.audio.attackLaunch(big),
+            onImpact: () => this.audio.attackImpact(big),
+          });
+          this._reactPortrait(big ? 'surprised' : 'worried', big ? 1500 : 700);
+        }
       }
     }
   }
@@ -758,6 +841,19 @@ export class Game {
     }
 
     if (playerWon) this.audio.win(); else this.audio.lose();
+    if (playerWon) this.renderer.confettiBurst();
+
+    // scenario result portrait — victorious or defeated
+    const rp = $('#result-portrait');
+    if (this.mode === 'scenario') {
+      rp.innerHTML = portraitMarkup(this.cfg.stage, playerWon ? 'victorious' : 'defeated');
+      rp.classList.remove('hidden');
+      clearTimeout(this._portraitTimer);
+      this._portraitTimer = null;
+      this._setFoeExpr(playerWon ? 'defeated' : 'victorious');
+    } else {
+      rp.classList.add('hidden');
+    }
 
     // progress & high scores
     const myScore = m.boards[this.myIdx ?? 0]?.score ?? 0;
@@ -826,6 +922,12 @@ export class Game {
     const mainIdx = this.mode === 'online' ? (this.myIdx ?? 0) : 0;
     const foeIdx = 1 - mainIdx;
 
+    // global screen shake (big chains / impacts) applies to the boards
+    const shake = r.updateShake();
+    const ctx = r.ctx;
+    ctx.save();
+    ctx.translate(shake.x, shake.y);
+
     // my board
     const mine = m.boards[mainIdx];
     const myRect = rects.main;
@@ -834,7 +936,6 @@ export class Game {
       shake: true,
       danger: mine.heightOf(SPAWN_COL) >= 9,
     });
-    r.burstPops(mine, myRect);
     r.drawPending(mine, myRect);
     r.drawHud(mine, myRect, mine.name);
     r.drawNext(mine, myRect.x + myRect.w + 10, myRect.y + 6, myRect.cell);
@@ -843,14 +944,27 @@ export class Game {
     if (rects.foe && m.boards[foeIdx]) {
       const foe = m.boards[foeIdx];
       r.drawBoard(foe, rects.foe, { shake: true, danger: foe.heightOf(SPAWN_COL) >= 9 });
-      r.burstPops(foe, rects.foe);
       r.drawPending(foe, rects.foe);
       r.drawHud(foe, rects.foe, foe.name);
       r.drawNext(foe, rects.foe.x + rects.foe.w + 8, rects.foe.y + 4, rects.foe.cell);
     }
 
-    // mode chip
-    r.drawModeChip?.();
+    ctx.restore();
+
+    // screen-space FX: attack flight, particles, floats, confetti, flash
+    r.burstPops(mine, myRect);
+    if (rects.foe && m.boards[foeIdx]) r.burstPops(m.boards[foeIdx], rects.foe);
+    r.drawAttacks();
+    r.updateAndDrawFx();
+
+    // opponent portrait reacts to a dangerous stack
+    if (this.mode === 'scenario' && !this.resultShown) {
+      const foe = m.boards[foeIdx];
+      if (foe && !this._portraitTimer) {
+        this._setFoeExpr(foe.heightOf(SPAWN_COL) >= 9 ? 'worried' : 'default');
+      }
+    }
+
     this._drawChip();
   }
 
@@ -865,7 +979,7 @@ export class Game {
     }[this.mode] || '';
     if (!label) return;
     ctx.save();
-    ctx.font = '700 13px "Baloo 2", system-ui, sans-serif';
+    ctx.font = '700 13px system-ui, -apple-system, "Segoe UI", sans-serif';
     ctx.textAlign = 'right';
     ctx.textBaseline = 'top';
     ctx.fillStyle = 'rgba(255,255,255,0.65)';

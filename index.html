@@ -133,11 +133,24 @@
     </div>
   </section>
 
+  <!-- ══════════════ SCENARIO INTRO ══════════════ -->
+  <div class="overlay" id="overlay-intro">
+    <div class="overlay-card intro-card">
+      <div id="intro-portrait" class="portrait-wrap big"></div>
+      <div class="intro-stage" id="intro-stage">STAGE 1 / 13</div>
+      <h2 id="intro-name">Cranky Cog</h2>
+      <p id="intro-title" class="intro-title">Gate Grunt</p>
+      <div class="intro-vs">⚡ <b>YOU</b> ⚡</div>
+      <button class="btn primary big" id="btn-intro-fight">FIGHT!</button>
+    </div>
+  </div>
+
   <!-- ══════════════ GAME HUD ══════════════ -->
   <section class="screen" id="screen-game">
     <div class="game-hud">
       <button class="hud-btn" id="btn-pause" aria-label="Pause">⏸</button>
     </div>
+    <div id="foe-portrait" class="foe-portrait hidden" aria-hidden="true"></div>
     <div id="net-stall" class="net-stall">waiting for opponent…</div>
     <div id="controls-row" class="controls-row hidden">
       <button class="ctl-btn" data-act="L">◀</button>
@@ -161,6 +174,7 @@
   <!-- ══════════════ RESULT OVERLAY ══════════════ -->
   <div class="overlay" id="overlay-result">
     <div class="overlay-card">
+      <div id="result-portrait" class="portrait-wrap hidden" aria-hidden="true"></div>
       <h2 id="result-title">VICTORY!</h2>
       <p id="result-sub"></p>
       <div id="result-scores" class="score-list"></div>

@@ -32,6 +32,7 @@ const REQUIRED = [
   ['js/input.js', 'input handling'],
   ['js/audio.js', 'audio'],
   ['js/net.js', 'networking'],
+  ['js/portraits.js', 'opponent portraits'],
   ['vendor/peerjs.min.js', 'WebRTC library'],
   ['icons/icon.svg', 'icon source'],
   ['icons/icon-192.png', 'PWA icon 192'],

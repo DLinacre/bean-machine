@@ -99,6 +99,15 @@ export class Audio {
 
   garbageWarn() { this._blip(180, 0.18, 'sawtooth', 0.4, 120); }
   garbageLand() { this._noise(0.25, 0.45, 500); this._blip(70, 0.2, 'triangle', 0.5, 45); }
+  /* attack animation cues (synced to the big red bean / grey volley) */
+  attackLaunch(big = false) {
+    if (big) { this._blip(150, 0.4, 'sawtooth', 0.38, 760); this._noise(0.35, 0.16, 1400); }
+    else this._blip(320, 0.14, 'square', 0.28, 540);
+  }
+  attackImpact(big = false) {
+    if (big) { this._noise(0.45, 0.5, 380); this._blip(58, 0.32, 'triangle', 0.6, 38); }
+    else { this._noise(0.16, 0.3, 640); this._blip(95, 0.12, 'triangle', 0.4, 60); }
+  }
   win() { [523, 659, 784, 1047].forEach((f, i) => setTimeout(() => this._blip(f, 0.18, 'square', 0.5), i * 110)); }
   lose() { [440, 370, 294, 220].forEach((f, i) => setTimeout(() => this._blip(f, 0.22, 'sawtooth', 0.4), i * 140)); }
   select() { this._blip(660, 0.07, 'square', 0.4, 880); }

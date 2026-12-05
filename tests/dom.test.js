@@ -118,7 +118,7 @@ section('Navigation: title → menu');
   pumpFrames(2);
 }
 
-section('Scenario list renders 13 stages');
+section('Scenario list renders 13 stages with portrait thumbnails');
 {
   click('nav-scenario');
   ok(activeScreen() === 'screen-scenario', 'scenario screen active');
@@ -126,6 +126,30 @@ section('Scenario list renders 13 stages');
   ok(stages.length === 13, `13 stage buttons (${stages.length})`);
   ok(stages[0] && !stages[0].disabled, 'stage 1 unlocked');
   ok(stages[1] && stages[1].disabled, 'stage 2 locked initially');
+  ok(stages[0].querySelectorAll('svg.portrait').length === 1, 'stage 1 shows a portrait thumbnail');
+}
+
+section('Scenario intro shows opponent portrait, then starts the fight');
+{
+  win.document.querySelector('#stage-list .stage-btn').click();
+  const ov = win.document.getElementById('overlay-intro');
+  ok(ov.classList.contains('show'), 'intro overlay shown on stage click');
+  const port = ov.querySelector('#intro-portrait svg.portrait');
+  ok(!!port, 'portrait SVG injected into intro');
+  ok(port && port.getAttribute('aria-label')?.includes('Cranky Cog'), 'portrait labelled with opponent name');
+  ok(win.document.getElementById('intro-name').textContent === 'Cranky Cog', 'opponent name displayed');
+  // fight!
+  click('btn-intro-fight');
+  ok(!ov.classList.contains('show'), 'intro dismissed on FIGHT');
+  ok(activeScreen() === 'screen-game', 'match screen active after intro');
+  ok(game.mode === 'scenario' && game.match, 'scenario match running');
+  const badge = win.document.getElementById('foe-portrait');
+  ok(!badge.classList.contains('hidden'), 'in-match opponent portrait badge visible');
+  ok(badge.querySelector('svg.portrait'), 'badge carries portrait SVG');
+  // leave the match so the rest of the suite starts clean
+  game._setPaused(true);
+  click('btn-quit');
+  ok(activeScreen() === 'screen-menu', 'quit back to menu after intro test');
 }
 
 section('Versus list renders 5 difficulties');

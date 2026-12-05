@@ -13,6 +13,7 @@ const ASSETS = [
   './js/input.js',
   './js/audio.js',
   './js/net.js',
+  './js/portraits.js',
   './vendor/peerjs.min.js',
   './icons/icon.svg',
   './icons/icon-192.png',

@@ -85,23 +85,53 @@ your **nuisance meter**; when it tops up, garbage beans rain on your opponent
 - `js/audio.js` — WebAudio SFX and an original 132 BPM chiptune loop (synthesized).
 - `sw.js` / `manifest.webmanifest` — offline PWA shell.
 
+## Art & animation
+
+Everything is drawn procedurally or as inline SVG — no remote assets:
+
+- **Five bean characters** (red/yellow/green/blue/purple) with distinct
+  personalities: expressive eyes, brows, freckles, blush, glossy shading,
+  squash-and-stretch on landing, happy faces when clearing, surprised when
+  attacked.
+- **13 original cartoon robot opponents** (inline SVG portraits) shown in the
+  Scenario stage list, the pre-fight intro, an in-match badge (reacting to
+  danger and attacks), and the results screen.
+- **Bean-factory environment**: layered backdrop with riveted panels, pipes,
+  rotating gears, conveyor motion, steam, and soft lighting — kept dim so the
+  playfields stay readable.
+- **Combo FX**: landing squash, pop rings, star sparkles, floating score
+  numbers, chain callouts that grow with the chain, and restrained screen shake
+  (disabled under `prefers-reduced-motion`).
+- **Big Red Bean attack**: a 30-unit attack sends a pulsing red bean token
+  arcing across the screen with a bright trail, impact flash, five incoming
+  ghost rows in the well, an opponent reaction, and synced launch/impact SFX.
+  Smaller attacks throw a quick grey-bean volley instead.
+
 ## Tests
 
 ```bash
-npm install           # once, for jsdom (DOM smoke test only)
+npm install           # once, for jsdom + Playwright (test deps only)
 npm run check:static  # static integrity: all JS/CSS/icons/manifest/SW files present
-npm test              # engine 38 · ai 11 · net 5 · dom 41  = 95 assertions
+npm test              # engine 38 · ai 11 · net 5 · portraits 23 · dom 52 = 129
+npm run test:e2e      # Playwright visual walkthrough (needs: npx playwright install chromium)
 ```
 
-CI (GitHub Actions) runs the static check and all four suites on every push to
-the development branch and every pull request targeting `main`.
+CI (GitHub Actions) runs the static check and all node suites, plus a Playwright
+visual walkthrough on three viewports (phone portrait 390×844, phone landscape
+844×390, desktop 1280×800), on every push to the development branch and every
+pull request targeting `main`. Playwright screenshots are uploaded as CI
+artifacts (`screenshots/<project>/`), and the run fails on any console error
+or failed resource.
 
 - `tests/engine.test.js` — rules, scoring, garbage, determinism.
 - `tests/ai.test.js` — legal moves, chain play, AI-vs-AI termination.
 - `tests/net.test.js` — two virtual peers over a latency-simulated wire;
   both must hash identically at every tick (zero, symmetric, asymmetric
   latency, and a 6000-tick match with garbage exchange).
-- `tests/dom.test.js` — jsdom smoke test of the full UI flow.
+- `tests/portraits.test.js` — 13 opponent portraits: structure, expressions,
+  originality, offline safety.
+- `tests/dom.test.js` — jsdom smoke test of the full UI flow (incl. intro).
+- `tests/e2e/visual.spec.js` — browser walkthrough + console/resource health.
 - `tools/check-static.js` — static app integrity (file references, SW cache,
   manifest icons, PNG dimensions).
 
