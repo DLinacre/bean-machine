@@ -5,8 +5,12 @@ An original, fully-owned web game inspired by *Dr. Robotnik's Mean Bean Machine*
 scratch: original code, original art, original sound. No ROM, no emulator, no
 Sega assets — just the *gameplay rules*, faithfully recreated.
 
-**Play it:** serve this folder over HTTP and open it on desktop or phone.
-It's an installable PWA (offline shell, touch controls).
+## ▶ Play it
+
+**https://bean-machine-eight.vercel.app**
+
+Open that link on desktop or phone — it's an installable PWA (offline shell,
+touch controls). Or run it locally:
 
 ```bash
 npm run serve        # python3 -m http.server 8000
