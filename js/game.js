@@ -97,6 +97,21 @@ export class Game {
     });
 
     this._show('title');
+
+    // shareable room link: ?room=XXXXX → open online screen and join
+    try {
+      const room = new URLSearchParams(window.location.search).get('room');
+      if (room && /^[A-Za-z0-9]{5}$/.test(room)) {
+        const code = room.toUpperCase();
+        this._show('online');
+        const inp = $('#join-code');
+        if (inp) inp.value = code;
+        this.onlineStatusText = `Invite link found — joining room ${code}…`;
+        this._renderOnline();
+        setTimeout(() => { if (this.screen === 'online') $('#btn-join')?.click(); }, 250);
+      }
+    } catch { /* no location / malformed — ignore */ }
+
     requestAnimationFrame((t) => this._loop(t));
   }
 
@@ -214,6 +229,7 @@ export class Game {
     $('#online-code').textContent = this.net?.code || '—————';
     $('#online-status').textContent = this.onlineStatusText || 'Create a room or join with a code.';
     $('#online-leave').classList.toggle('hidden', !this.net);
+    $('#btn-share')?.classList.toggle('hidden', !(this.net && this.net.code));
   }
 
   _renderOptions() {
@@ -349,6 +365,30 @@ export class Game {
     $('#btn-result-menu').addEventListener('click', () => this._quitToMenu());
     $('#btn-result-next').addEventListener('click', () => this._nextStage());
 
+    // online match: explicit leave (forfeits to the opponent — honest loss)
+    $('#btn-leave')?.addEventListener('click', () => {
+      if (this.mode === 'online') { this.audio.back(); this._quitToMenu(); }
+    });
+
+    // shareable room link
+    $('#btn-share')?.addEventListener('click', async () => {
+      const code = this.net && this.net.code;
+      if (!code) return;
+      const url = `${window.location.origin}${window.location.pathname}?room=${code}`;
+      try {
+        if (navigator.share) {
+          await navigator.share({ title: 'Bean Machine', text: `Join my Bean Machine room: ${code}`, url });
+          this.onlineStatusText = 'Invite shared!';
+        } else if (navigator.clipboard && navigator.clipboard.writeText) {
+          await navigator.clipboard.writeText(url);
+          this.onlineStatusText = 'Invite link copied — send it to your friend!';
+        } else {
+          this.onlineStatusText = url;
+        }
+      } catch { /* share sheet dismissed */ }
+      this._renderOnline();
+    });
+
     // on-screen button row — pointer events give press AND release on every
     // touchscreen (soft-drop must lift on pointerup/cancel/lost-capture);
     // touch+mouse fallback keeps desktop/jsdom working without duplicates
@@ -443,9 +483,13 @@ export class Game {
     // online: tag with the NEXT tick to process; both peers apply it at
     // gen + inputDelay (uniform input latency, deterministic lockstep).
     if (this.mode === 'online' && this.net) {
+      // inputs generated while reconnecting would collide with frozen gens
+      if (this.resuming) return;
       const gen = this.localGenTick + 1;
-      this.inbox.push({ app: gen + this.inputDelay, a: action, side: this.myIdx ?? 0, done: false });
-      this.net.send({ t: 'in', g: gen, a: action });
+      const n = this._logSeq++; // unique per input — resume dedupe key
+      this.inputLog.push({ n, g: gen, a: action });
+      this.inbox.push({ app: gen + this.inputDelay, a: action, side: this.myIdx ?? 0, done: false, n });
+      this.net.send({ t: 'in', g: gen, a: action, n });
       return;
     }
     this._applyInput(0, action);
@@ -481,9 +525,13 @@ export class Game {
     this.remoteGenTick = 0;
     this.inputDelay = 6;
     this.resultShown = false;
+    this.voidResult = false;
+    this._endResume(true); // no stale reconnect timers across matches
     this.renderer.resetFx();
     this._seenLock = [0, 0];
     this._seenAtk = [0, 0];
+    // leave button only exists for online matches
+    $('#btn-leave')?.classList.toggle('hidden', this.mode !== 'online');
     $('#overlay-pause').classList.remove('show');
     $('#overlay-result').classList.remove('show');
     this._show('game');
@@ -528,25 +576,36 @@ export class Game {
 
   _setupNet() {
     if (this.net) { this.net.close(); this.net = null; }
+    this.netRole = null; // fresh session — never inherit a stale role
     this.net = new NetSession({
       onState: (state, info) => {
         if (state === 'waiting') {
           this.onlineStatusText = `Waiting for player… room ${info}`;
           this._renderOnline();
         } else if (state === 'connected') {
-          this.onlineStatusText = 'Connected!';
-          this._renderOnline();
-          $('#online-wait').classList.remove('show');
-          this._beginHandshake();
-        } else if (state === 'disconnected') {
-          if (this.mode === 'online' && this.started) {
-            this._banner('OPPONENT LEFT', '', 1600);
-            setTimeout(() => this._finish(this.myIdx ?? 0), 1500);
+          if (this.resuming) {
+            this._onReconnected();
           } else {
+            this.onlineStatusText = 'Connected!';
+            this._renderOnline();
+            $('#online-wait').classList.remove('show');
+            this._beginHandshake();
+          }
+        } else if (state === 'disconnected') {
+          if (this.mode === 'online' && this.started && !this.resultShown) {
+            // mid-match drop → freeze and attempt an honest resume
+            this._beginResume();
+          } else if (this.mode !== 'online') {
             this.onlineStatusText = 'Disconnected.';
             this._renderOnline();
           }
         } else if (state === 'error') {
+          if (this.resuming) {
+            // dial failures during resume are expected (peer not re-bound
+            // yet) — keep retrying until the give-up window expires
+            this._resumeLastError = info;
+            return;
+          }
           this.onlineStatusText = info === 'not-found'
             ? 'Room not found — check the code.'
             : `Connection error (${info}).`;
@@ -624,7 +683,9 @@ export class Game {
         // remote input generated on their tick g → apply at g + delay on
         // OUR board copy of theirs (boards are [host, guest] on both peers)
         const remoteSide = 1 - (this.myIdx ?? 0);
-        this.inbox.push({ app: msg.g + this.inputDelay, a: msg.a, side: remoteSide, done: false });
+        const n = Number.isFinite(msg.n) ? msg.n : null;
+        if (n !== null && n > (this.remoteN ?? -1)) this.remoteN = n;
+        this.inbox.push({ app: msg.g + this.inputDelay, a: msg.a, side: remoteSide, done: false, n });
         if (msg.g > this.remoteGenTick) this.remoteGenTick = msg.g;
         break;
       }
@@ -641,8 +702,202 @@ export class Game {
         if (!this.resultShown) this._finish(this.myIdx ?? 0);
         break;
       }
+      case 'leave': {
+        // opponent quit on purpose → legitimate win for us
+        this.lastNetMsg = performance.now();
+        if (this.mode === 'online' && !this.resultShown) {
+          this._endResume();
+          this._banner('OPPONENT LEFT', 'You win!', 1600);
+          setTimeout(() => { if (!this.resultShown) this._finish(this.myIdx ?? 0); }, 1200);
+        }
+        break;
+      }
+      /* ---- reconnection / resume (deterministic lockstep recovery) ---- */
+      case 'resume': {
+        if (this.mode !== 'online' || this.resultShown) return;
+        this.lastNetMsg = performance.now();
+        if (!this.resuming) this._beginResume(true); // they saw a drop we didn't
+        // align MY sim to their (equal-or-higher) tick using their input log,
+        // then answer with my aligned state + my full input log
+        this._alignToState(msg);
+        if (this.net) {
+          this.net.send({
+            t: 'resume-state', tick: this.simTick, hash: this._netHash(), log: this.inputLog,
+          });
+        }
+        break;
+      }
+      case 'resume-state': {
+        if (!this.resuming || this.resultShown) return;
+        this.lastNetMsg = performance.now();
+        this._alignToState(msg); // catch up if we're the lower side
+        if (this.simTick === msg.tick && this._netHash() === msg.hash) {
+          if (this.net) this.net.send({ t: 'resume-go', tick: this.simTick, hash: msg.hash });
+          this._resumeSuccess();
+        } else {
+          if (this.net) this.net.send({ t: 'resume-fail' });
+          this._resumeFail('desync');
+        }
+        break;
+      }
+      case 'resume-go': {
+        if (!this.resuming || this.resultShown) return;
+        this.lastNetMsg = performance.now();
+        if (this.simTick === msg.tick && this._netHash() === msg.hash) this._resumeSuccess();
+        else this._resumeFail('desync');
+        break;
+      }
+      case 'resume-fail': {
+        if (this.resultShown) return;
+        this._resumeFail('desync');
+        break;
+      }
       default: break; // unknown types ignored (forward compatible)
     }
+  }
+
+  /* ================================================================ */
+  /* reconnection: freeze → re-dial → exchange logs → verify → resume  */
+
+  /** Deterministic fingerprint of the whole match state at this instant. */
+  _netHash() {
+    const m = this.match;
+    if (!m || !m.boards[0] || !m.boards[1]) return 0;
+    const h = (m.boards[0].hash() ^ Math.imul(m.boards[1].hash(), 0x85ebca6b)
+      ^ Math.imul(this.simTick >>> 0, 0xc2b2ae35)) >>> 0;
+    return h;
+  }
+
+  /**
+   * Import the peer's own-input log entries we don't have yet, then run our
+   * frozen sim forward to their tick. Both operations are deterministic: the
+   * same inputs in canonical side order always produce the same boards.
+   */
+  _alignToState(msg) {
+    if (!this.match || !msg) return;
+    const remoteSide = 1 - (this.myIdx ?? 0);
+    const acts = new Set(['L', 'R', 'CW', 'CCW', 'D+', 'D-', 'SLAM']);
+    const log = Array.isArray(msg.log) ? msg.log : [];
+    // dedupe key: sequence number per side (gens may repeat within a tick)
+    const have = new Set(this.inbox.filter((i) => i.side === remoteSide && i.n != null)
+      .map((i) => i.n));
+    for (const e of log) {
+      if (!e || !Number.isFinite(e.n) || !Number.isFinite(e.g) || !acts.has(e.a)) continue;
+      if (e.n <= (this.remoteN ?? -1) || have.has(e.n)) continue;
+      have.add(e.n);
+      this.inbox.push({
+        app: e.g + this.inputDelay, a: e.a, side: remoteSide, done: false, n: e.n,
+      });
+      if (e.n > (this.remoteN ?? -1)) this.remoteN = e.n;
+      if (e.g > this.remoteGenTick) this.remoteGenTick = e.g;
+    }
+    // fast-forward to their tick — identical to one _tickOnline step batch
+    const target = Number.isFinite(msg.tick) ? msg.tick : this.simTick;
+    let guard = 0;
+    while (this.simTick < target && guard++ < 60 * 60 * 10) {
+      this.simTick++;
+      this.localGenTick = this.simTick;
+      const due = this.inbox.filter((i) => !i.done && i.app <= this.simTick);
+      due.sort((a, b) => a.side - b.side);
+      for (const item of due) {
+        this._applyInput(item.side, item.a);
+        item.done = true;
+      }
+      this.inbox = this.inbox.filter((i) => !i.done);
+      this._stepMatch();
+      if (this.match.finished) break;
+    }
+  }
+
+  /**
+   * Connection dropped mid-match: FREEZE the sim and try to re-establish.
+   * Never declares a winner by itself — an honest outcome comes from
+   * 'leave' (opponent quit), a board death, or a resume failure (void).
+   */
+  _beginResume(fromPeer = false) {
+    if (this.mode !== 'online' || this.resultShown) return;
+    if (this.resuming && !fromPeer) return;
+    if (!this.resuming) {
+      this.resuming = true;
+      this._resumeSent = false;
+      this._resumeExchT0 = 0;
+      this._resumeT0 = performance.now();
+      this.lastNetMsg = performance.now();
+      this._banner('CONNECTION LOST', 'Reconnecting…', 120000);
+      this._resumeTimer = setInterval(() => this._resumeAttempt(), 2500);
+    }
+    this._resumeAttempt();
+  }
+
+  /** One re-dial / re-bind attempt; enforces the 45s give-up window. */
+  _resumeAttempt() {
+    if (!this.resuming || this.resultShown) return;
+    if (performance.now() - this._resumeT0 > 45000) { this._resumeFail('timeout'); return; }
+    if (this.net && this.net.isOpen()) { this._onReconnected(); return; }
+    if (this.net && this._resumeExchT0 && performance.now() - this._resumeExchT0 > 8000) {
+      // channel reported open but the exchange stalled — break it and redial
+      this._resumeExchT0 = 0;
+      this._resumeSent = false;
+      try { this.net.dropConn(); } catch { /* next attempt */ }
+      return;
+    }
+    if (!this.net) return;
+    if (this.netRole === 'guest') this.net.redial();
+    else this.net.rebind();
+  }
+
+  /** Channel is back: host initiates the state exchange, guest answers. */
+  _onReconnected() {
+    if (!this.resuming || this.resultShown || !this.net) return;
+    this.lastNetMsg = performance.now();
+    if (this._resumeSent) return;
+    this._resumeSent = true;
+    this._resumeExchT0 = performance.now();
+    if (this.netRole === 'host') {
+      this.net.send({
+        t: 'resume', tick: this.simTick, hash: this._netHash(), log: this.inputLog,
+      });
+    }
+    // guest waits for the host's 'resume' (handled in _onNet)
+  }
+
+  _resumeSuccess() {
+    this._endResume();
+    this.lastNetMsg = performance.now();
+    this._banner('RECONNECTED!', '', 1400);
+    // if my board died during the gap, the opponent still needs to know
+    const mine = this.match && this.match.boards[this.myIdx ?? 0];
+    if (mine && mine.phase === 'over') this._onNetOver();
+  }
+
+  _resumeFail(reason) {
+    if (this.resultShown) return;
+    this._endResume();
+    this.voidResult = true;
+    this._banner(reason === 'timeout' ? 'CONNECTION LOST' : 'SYNC ERROR',
+      'Match abandoned', 4000);
+    setTimeout(() => { if (!this.resultShown) this._voidFinish(); }, 1600);
+  }
+
+  /** Clear resume timers/flags (silent = used when starting a fresh match). */
+  _endResume(silent = false) {
+    if (this._resumeTimer) clearInterval(this._resumeTimer);
+    this._resumeTimer = null;
+    this.resuming = false;
+    this._resumeSent = false;
+    this._resumeExchT0 = 0;
+    if (!silent) this.lastNetMsg = performance.now();
+  }
+
+  /** Honest no-winner outcome — neither side is declared the victor. */
+  _voidFinish() {
+    if (this.resultShown) return;
+    this.voidResult = true;
+    if (this.match) {
+      this.match.finished = true;
+      this.match.winner = -1;
+    }
+    this._afterFinish();
   }
 
   _startOnlineMatch(delay, role) {
@@ -666,6 +921,12 @@ export class Game {
     this.localGenTick = 0;
     this.remoteGenTick = 0;
     this.inbox = [];
+    this.inputLog = [];      // own inputs (for resume log-resend)
+    this._logSeq = 0;        // monotonic input sequence number
+    this.remoteN = -1;       // highest remote sequence received
+    this.resuming = false;
+    this._endResume(true);   // clear any stale resume timers from a prior match
+    this.voidResult = false;
     this.started = true;
     this.lastNetMsg = performance.now();
     this._banner('READY…', '', 900);
@@ -689,6 +950,11 @@ export class Game {
 
   _quitToMenu() {
     this.audio.back();
+    // leaving an online match on purpose = honest forfeit for the opponent
+    if (this.mode === 'online' && this.net && this.net.isOpen()) {
+      try { this.net.send({ t: 'leave' }); } catch { /* channel dying */ }
+    }
+    this._endResume(true);
     this.started = false;
     this.mode = null;
     this.match = null;
@@ -704,7 +970,13 @@ export class Game {
     $('#overlay-result').classList.remove('show');
     const cfg = { ...this.cfg, seed: Math.floor(Math.random() * 0xffffffff) >>> 0 };
     if (this.mode === 'online') {
-      // rematch: reuse handshake
+      // rematch: reuse handshake — but only if the channel is still alive
+      if (!this.net || !this.net.isOpen()) {
+        this.onlineStatusText = 'Connection lost — create or join a new room.';
+        this._quitToMenu();
+        return;
+      }
+      this.voidResult = false;
       this._beginHandshake();
       return;
     }
@@ -783,11 +1055,15 @@ export class Game {
     const m = this.match;
     if (!this.started) return;
 
-    // connection liveness: no messages for 10s → declare loss
+    // frozen while reconnection is in progress — sim must not advance
+    if (this.resuming) {
+      $('#net-stall').classList.add('show');
+      return;
+    }
+
+    // connection liveness: no messages for 10s → try to recover honestly
     if (this.lastNetMsg && performance.now() - this.lastNetMsg > 10000) {
-      this.lastNetMsg = Infinity;
-      this._banner('CONNECTION LOST', '', 1600);
-      setTimeout(() => { if (!this.resultShown) this._finish(this.myIdx ?? 0); }, 1500);
+      this._beginResume();
       return;
     }
 
@@ -935,7 +1211,12 @@ export class Game {
     let playerWon = false;
     let text = '', sub = '';
 
-    if (this.mode === 'online') {
+    if (this.voidResult) {
+      // honest no-winner outcome (unrecoverable connection loss / desync)
+      text = 'MATCH VOID';
+      sub = 'Connection lost — no winner';
+      this.audio.back();
+    } else if (this.mode === 'online') {
       const mine = m.boards[this.myIdx];
       playerWon = mine && mine.phase !== 'over';
       text = playerWon ? 'YOU WIN!' : 'YOU LOSE';
@@ -958,8 +1239,10 @@ export class Game {
       sub = `Score ${m.boards[0].score.toLocaleString()}`;
     }
 
-    if (playerWon) this.audio.win(); else this.audio.lose();
-    if (playerWon) this.renderer.confettiBurst();
+    if (!this.voidResult) {
+      if (playerWon) this.audio.win(); else this.audio.lose();
+      if (playerWon) this.renderer.confettiBurst();
+    }
 
     // scenario result portrait — victorious or defeated
     const rp = $('#result-portrait');

@@ -17,6 +17,16 @@ function ok(cond, msg) {
   else { failed++; console.error(`  ✗ FAIL: ${msg}`); }
 }
 function section(name) { console.log(`\n${name}`); }
+/** Poll until fn() returns a truthy value (or null on timeout). */
+async function waitFor(fn, ms = 5000) {
+  const t0 = Date.now();
+  for (;;) {
+    const v = fn();
+    if (v) return v;
+    if (Date.now() - t0 > ms) return null;
+    await new Promise((r) => setTimeout(r, 100));
+  }
+}
 
 /* ---------------- jsdom setup ---------------- */
 const dom = new JSDOM(html, { url: 'http://localhost:8000/', pretendToBeVisual: false });
@@ -358,6 +368,108 @@ section('Net message validation rejects malformed input');
   game._onNet({ t: 'in', g: 5, a: 'L' });
   ok(game.inbox.length === 1 && game.inbox[0].a === 'L', 'valid input accepted');
   game.inbox.length = 0;
+  game._quitToMenu();
+}
+
+section('Online resume: log import, fast-forward, dedupe, stable hash');
+{
+  game._quitToMenu();
+  game._startMatch({
+    mode: 'online',
+    boardOpts: [
+      { name: 'YOU', colors: 4, gravity: 52, gravityMin: 14, garbage: 0 },
+      { name: 'FRIEND', colors: 4, gravity: 52, gravityMin: 14, garbage: 0 },
+    ],
+  });
+  game.myIdx = 0;
+  game.netRole = 'host';
+  game.inputDelay = 6;
+  game.simTick = 40;
+  game.localGenTick = 40;
+  game.remoteGenTick = 30;
+  game.inputLog = [];
+  game._logSeq = 0;
+  game.remoteN = -1;
+  game.net = {
+    send() {}, isOpen() { return true; }, code: 'ABCDE',
+    redial() {}, rebind() {}, dropConn() {}, close() {},
+  };
+  game.started = true;
+  game.lastNetMsg = performance.now();
+  pumpFrames(5); // hold window keeps simTick pinned at 40
+
+  const h0 = game._netHash();
+  ok(h0 === game._netHash(), 'hash stable for identical state');
+  ok(game.simTick === 40, `sim held by lockstep window (${game.simTick})`);
+
+  const peerState = {
+    tick: 50,
+    hash: 0,
+    log: [
+      { n: 0, g: 35, a: 'L' },
+      { n: 1, g: 36, a: 'CW' },
+      { n: 2, g: 36, a: 'HACK' }, // invalid action must be ignored
+    ],
+  };
+  game._alignToState(peerState);
+  ok(game.simTick === 50, `fast-forwarded to peer tick (${game.simTick})`);
+  ok(game.remoteN === 1, `valid remote inputs tracked, invalid action ignored (remoteN=${game.remoteN})`);
+  const afterFirst = game.inbox.length;
+  game._alignToState(peerState);
+  ok(game.inbox.length === afterFirst, 'dedupe: re-import adds nothing');
+  ok(game._netHash() !== h0, 'hash reflects advanced state');
+  game._quitToMenu();
+}
+
+section('Online leave message → honest opponent win');
+{
+  game._startMatch({
+    mode: 'online',
+    boardOpts: [
+      { name: 'YOU', colors: 4, gravity: 52, gravityMin: 14, garbage: 0 },
+      { name: 'FRIEND', colors: 4, gravity: 52, gravityMin: 14, garbage: 0 },
+    ],
+  });
+  game.myIdx = 0;
+  game.net = { send() {}, isOpen() { return true; }, close() {} };
+  game.started = true;
+  game.resultShown = false;
+  game._onNet({ t: 'leave' });
+  ok(game.resultShown === false, 'win arrives after grace banner, not instantly');
+  // result overlay + title render after the finish grace (~1.2s) + 1.5s
+  const winTitle = await waitFor(() => {
+    const t = win.document.getElementById('result-title').textContent;
+    return t.includes('YOU WIN') || t.includes('YOU LOSE') ? t : null;
+  }, 6000);
+  ok(!!winTitle, `honest win on leave (${winTitle || 'no title'})`);
+  game._quitToMenu();
+}
+
+section('Resume timeout → honest MATCH VOID (no winner)');
+{
+  game._startMatch({
+    mode: 'online',
+    boardOpts: [
+      { name: 'YOU', colors: 4, gravity: 52, gravityMin: 14, garbage: 0 },
+      { name: 'FRIEND', colors: 4, gravity: 52, gravityMin: 14, garbage: 0 },
+    ],
+  });
+  game.myIdx = 0;
+  game.net = { send() {}, isOpen() { return false; }, close() {}, redial() {}, rebind() {} };
+  game.started = true;
+  game.resultShown = false;
+  game.voidResult = false;
+  game.resuming = true;
+  game._resumeT0 = performance.now() - 60000;
+  game._resumeAttempt(); // past the 45s give-up window
+  ok(game.voidResult === true, 'void flagged after resume timeout');
+  ok(game.resuming === false, 'resume state cleared');
+  const voidTitle = await waitFor(() => {
+    const t = win.document.getElementById('result-title').textContent;
+    return t.includes('MATCH VOID') ? t : null;
+  }, 6000);
+  ok(game.resultShown === true, 'void result shown');
+  ok(!!voidTitle, `no winner declared (${voidTitle || 'no title'})`);
   game._quitToMenu();
 }
 

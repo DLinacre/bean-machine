@@ -86,6 +86,7 @@
         </div>
 
         <div id="online-wait" class="wait-banner">Waiting for your friend to join…</div>
+        <button class="btn hidden" id="btn-share">🔗 Copy invite link</button>
         <button class="btn danger hidden" id="online-leave">Leave room</button>
       </div>
 
@@ -165,6 +166,8 @@
   <!-- ══════════════ GAME HUD ══════════════ -->
   <section class="screen" id="screen-game">
     <div class="game-hud">
+      <button class="hud-btn hidden" id="btn-leave" aria-label="Leave online match"
+              title="Leave match (opponent wins)">✖</button>
       <button class="hud-btn" id="btn-pause" aria-label="Pause">⏸</button>
     </div>
     <div id="foe-portrait" class="foe-portrait hidden" aria-hidden="true"></div>

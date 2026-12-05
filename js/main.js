@@ -54,6 +54,8 @@ window.addEventListener('DOMContentLoaded', () => {
 
   // ── service worker: register + explicit update flow (no stuck caches)
   if ('serviceWorker' in navigator) {
+    // first-ever visit has no controller — don't auto-reload those users
+    const hadController = !!navigator.serviceWorker.controller;
     navigator.serviceWorker.register('sw.js').then((reg) => {
       const promptUpdate = () => {
         toast('A new version of Bean Machine is ready.', {
@@ -75,7 +77,7 @@ window.addEventListener('DOMContentLoaded', () => {
       });
       let reloading = false;
       navigator.serviceWorker.addEventListener('controllerchange', () => {
-        if (reloading) return;
+        if (!hadController || reloading) return;
         reloading = true;
         window.location.reload();
       });

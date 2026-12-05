@@ -169,7 +169,73 @@ export class NetSession {
 
   _bye() {
     if (this._pingTimer) clearInterval(this._pingTimer);
-    this.h.onState('disconnected');
+    this._pingTimer = null;
+    const had = this.conn;
+    this.conn = null; // allows a fresh dial/attach after the channel dies
+    if (had) this.h.onState('disconnected');
+  }
+
+  /* ---------------- reconnection (resume after a dropped channel) ---------- */
+
+  /**
+   * Guest: re-dial the host's room id on a live (or fresh) peer.
+   * Safe to call repeatedly while resuming — no-ops if a channel is open.
+   */
+  redial() {
+    if (!this.code || this.isOpen()) return;
+    const hostId = ROOM_PREFIX + this.code;
+    const dial = (peer) => {
+      try {
+        const conn = peer.connect(hostId, { reliable: true, serialization: 'json' });
+        this._attach(conn);
+      } catch { /* next attempt */ }
+    };
+    if (this.peer && !this.peer.destroyed && !this.peer.disconnected) {
+      dial(this.peer);
+      return;
+    }
+    // peer object dead or broker-dropped: start clean (our id needn't be stable)
+    try { this.peer && this.peer.destroy(); } catch { /* ignore */ }
+    const peer = new Peer({ debug: 0 });
+    peer.on('open', () => {
+      this.peer = peer;
+      this._listen();
+      dial(peer);
+    });
+    peer.on('error', (err) => {
+      this.h.onState('error', String(err.type || err.message || err));
+    });
+  }
+
+  /**
+   * Host: make sure our room id is registered again so the guest can find
+   * us — reconnect to the broker if merely dropped, re-bind the same id if
+   * the peer object is gone entirely.
+   */
+  rebind() {
+    if (this.role !== 'host' || !this.code) return;
+    if (this.peer && !this.peer.destroyed) {
+      if (this.peer.disconnected) {
+        try { this.peer.reconnect(); } catch { /* recreate below next tick */ }
+      }
+      return; // alive: wait for the guest's redial
+    }
+    const id = ROOM_PREFIX + this.code;
+    try { this.peer && this.peer.destroy(); } catch { /* ignore */ }
+    const peer = new Peer(id, { debug: 0 });
+    peer.on('open', () => {
+      this.peer = peer;
+      this._listen();
+    });
+    peer.on('error', (err) => {
+      this.h.onState('error', String(err.type || err.message || err));
+    });
+  }
+
+  /** Drop only the data channel (peer stays) — used to break a half-open stall. */
+  dropConn() {
+    try { this.conn && this.conn.close(); } catch { /* ignore */ }
+    this._bye();
   }
 
   isOpen() {
