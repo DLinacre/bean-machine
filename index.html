@@ -41,6 +41,8 @@
         <button class="btn" id="nav-online">🌐 Online <small>room codes</small></button>
         <button class="btn" id="nav-local">👥 1P vs 2P <small>one device</small></button>
         <button class="btn" id="nav-exercise">🏋 Exercise <small>solo practice</small></button>
+        <button class="btn primary" id="nav-arcade">🕹 Arcade <small>every mode, explained</small></button>
+        <button class="btn" id="nav-stats">📈 Statistics <small>records & rewards</small></button>
         <button class="btn" id="nav-options">⚙ Options</button>
         <button class="btn" id="nav-howto">❓ How to play</button>
       </nav>
@@ -86,6 +88,7 @@
         </div>
 
         <div id="online-wait" class="wait-banner">Waiting for your friend to join…</div>
+        <button class="btn hidden" id="btn-share">🔗 Copy invite link</button>
         <button class="btn danger hidden" id="online-leave">Leave room</button>
       </div>
 
@@ -103,6 +106,22 @@
         <li><button class="opt" id="opt-ghost"><span>Ghost landing preview</span><i></i></button></li>
         <li><button class="opt" id="opt-buttons"><span>On-screen control buttons</span><i></i></button></li>
       </ul>
+
+      <div class="opt-sliders">
+        <label class="opt-slider" for="vol-sfx">
+          <span>🔊 SFX volume</span>
+          <input type="range" id="vol-sfx" min="0" max="100" step="5" value="50">
+        </label>
+        <label class="opt-slider" for="vol-music">
+          <span>🎵 Music volume</span>
+          <input type="range" id="vol-music" min="0" max="100" step="5" value="32">
+        </label>
+      </div>
+
+      <div class="btn-row opt-actions">
+        <button class="btn" id="opt-soundtest">🎧 Sound test</button>
+        <button class="btn" id="opt-fullscreen">⛶ Fullscreen</button>
+      </div>
       <button class="btn ghost back-btn">◀ Menu</button>
     </div>
   </section>
@@ -127,17 +146,113 @@
         <div><b>Swipe ↑</b><span>rotate ↺</span></div>
         <div><b>Hold ↓</b><span>soft drop</span></div>
       </div>
-      <p class="kbd">Keyboard: ←/→ move · Z or ↑ CCW · X/Space CW · Shift slam · ↓ soft · P pause</p>
-      <p class="kbd">1P vs 2P: left half of screen = P1, right half = P2</p>
+      <p class="kbd">Keyboard (P1): ←/→ move · Z or ↑ CCW · X/Space CW · Shift slam · ↓ soft · P pause</p>
+      <p class="kbd">Keyboard (P2 in 1P vs 2P): A/D move · S soft · W or Q CCW · E CW · F slam</p>
+      <p class="kbd">1P vs 2P touch: landscape = left half P1 / right half P2 · portrait = top P2 board / bottom P1 board</p>
+
+      <h3>Modes</h3>
+      <p class="hint">Open <b>🕹 Arcade</b> for every mode with its rules explained:
+         Scenario (13 robot battles), Versus CPU, Online (needs internet), 1P vs 2P,
+         Exercise, Endless Survival, Time Attack, Chain Challenge, Garbage Dig puzzle,
+         and the 5-round CPU Tournament. Records, achievements and theme rewards live
+         under <b>📈 Statistics</b>.</p>
       <button class="btn ghost back-btn">◀ Menu</button>
     </div>
   </section>
 
+  <!-- ══════════════ ARCADE: every mode, explained ══════════════ -->
+  <section class="screen" id="screen-arcade">
+    <div class="panel wide">
+      <h2>ARCADE</h2>
+      <p class="hint">Every way to play — each mode has its own rules.</p>
+      <div class="arcade-grid">
+        <button class="arcade-card" data-mode="scenario">
+          <b>📖 Scenario</b>
+          <small>13 story battles vs unique robots. Win to unlock the next fight.</small>
+        </button>
+        <button class="arcade-card" data-mode="versus">
+          <b>⚔ Versus CPU</b>
+          <small>One-off duel vs 5 difficulty levels — harder rivals start with garbage.</small>
+        </button>
+        <button class="arcade-card" data-mode="online">
+          <b>🌐 Online</b>
+          <small>Play a friend anywhere with a room code or invite link. Needs internet.</small>
+        </button>
+        <button class="arcade-card" data-mode="local">
+          <b>👥 1P vs 2P</b>
+          <small>Two players, one device — split controls, simultaneous attacks.</small>
+        </button>
+        <button class="arcade-card" data-mode="exercise">
+          <b>🏋 Exercise</b>
+          <small>Relaxed solo practice. No pressure, no opponent.</small>
+        </button>
+        <button class="arcade-card" data-mode="endless">
+          <b>♾ Endless Survival</b>
+          <small>Gravity speeds up forever. How long can you last? Score chase.</small>
+        </button>
+        <button class="arcade-card" data-mode="timeattack">
+          <b>⏱ Time Attack</b>
+          <small>120 seconds on the clock — biggest score before it hits zero.</small>
+        </button>
+        <button class="arcade-card" data-mode="chain">
+          <b>🔗 Chain Challenge</b>
+          <small>Build a 5-chain to win. Top out before that and it's over.</small>
+        </button>
+        <button class="arcade-card" data-mode="puzzle">
+          <b>🧩 Garbage Dig</b>
+          <small>Six rows of grey are buried in. Clear every one by popping next to them.</small>
+        </button>
+        <button class="arcade-card" data-mode="tournament">
+          <b>🏆 CPU Tournament</b>
+          <small>Five rounds of increasingly tough CPUs. Win them all to be champion.</small>
+        </button>
+      </div>
+      <button class="btn ghost back-btn">◀ Menu</button>
+    </div>
+  </section>
+
+  <!-- ══════════════ STATISTICS: records, achievements, rewards ══════════════ -->
+  <section class="screen" id="screen-stats">
+    <div class="panel wide">
+      <h2>STATISTICS</h2>
+
+      <h3 class="stats-h">🏆 High scores</h3>
+      <div id="stats-scores" class="stats-grid"></div>
+
+      <h3 class="stats-h">📊 Your record</h3>
+      <div id="stats-summary" class="stats-grid"></div>
+
+      <h3 class="stats-h">🎖 Achievements</h3>
+      <div id="stats-achv" class="achv-grid"></div>
+
+      <h3 class="stats-h">🎨 Theme rewards</h3>
+      <div id="stats-themes" class="theme-row"></div>
+
+      <button class="btn ghost back-btn">◀ Menu</button>
+    </div>
+  </section>
+
+  <!-- ══════════════ SCENARIO INTRO ══════════════ -->
+  <div class="overlay" id="overlay-intro">
+    <div class="overlay-card intro-card">
+      <div id="intro-portrait" class="portrait-wrap big"></div>
+      <div class="intro-stage" id="intro-stage">STAGE 1 / 13</div>
+      <h2 id="intro-name">Cranky Cog</h2>
+      <p id="intro-title" class="intro-title">Gate Grunt</p>
+      <div class="intro-vs">⚡ <b>YOU</b> ⚡</div>
+      <button class="btn primary big" id="btn-intro-fight">FIGHT!</button>
+    </div>
+  </div>
+
   <!-- ══════════════ GAME HUD ══════════════ -->
   <section class="screen" id="screen-game">
     <div class="game-hud">
+      <div id="hud-timer" class="hud-timer hidden" aria-live="off">2:00</div>
+      <button class="hud-btn hidden" id="btn-leave" aria-label="Leave online match"
+              title="Leave match (opponent wins)">✖</button>
       <button class="hud-btn" id="btn-pause" aria-label="Pause">⏸</button>
     </div>
+    <div id="foe-portrait" class="foe-portrait hidden" aria-hidden="true"></div>
     <div id="net-stall" class="net-stall">waiting for opponent…</div>
     <div id="controls-row" class="controls-row hidden">
       <button class="ctl-btn" data-act="L">◀</button>
@@ -161,6 +276,7 @@
   <!-- ══════════════ RESULT OVERLAY ══════════════ -->
   <div class="overlay" id="overlay-result">
     <div class="overlay-card">
+      <div id="result-portrait" class="portrait-wrap hidden" aria-hidden="true"></div>
       <h2 id="result-title">VICTORY!</h2>
       <p id="result-sub"></p>
       <div id="result-scores" class="score-list"></div>

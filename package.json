@@ -5,14 +5,19 @@
   "type": "module",
   "private": true,
   "scripts": {
-    "test": "node tests/engine.test.js && node tests/ai.test.js && node tests/net.test.js && node tests/dom.test.js",
+    "test": "node tools/check-static.js && node tests/engine.test.js && node tests/ai.test.js && node tests/net.test.js && node tests/portraits.test.js && node tests/dom.test.js",
+    "start": "python3 -m http.server 8000",
     "test:engine": "node tests/engine.test.js",
     "test:ai": "node tests/ai.test.js",
     "test:net": "node tests/net.test.js",
+    "test:portraits": "node tests/portraits.test.js",
     "test:dom": "node tests/dom.test.js",
+    "test:e2e": "playwright test",
+    "check:static": "node tools/check-static.js",
     "serve": "python3 -m http.server 8000"
   },
   "devDependencies": {
+    "@playwright/test": "^1.65.2",
     "jsdom": "^31.0.1"
   }
 }

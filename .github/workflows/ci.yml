@@ -1,0 +1,81 @@
+name: CI
+
+on:
+  push:
+    branches:
+      - arena/d33c8b7f-bean-machine
+  pull_request:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: Static checks & test suites
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Setup Node.js LTS
+        uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Static application integrity check
+        run: node tools/check-static.js
+
+      - name: Test — engine
+        run: node tests/engine.test.js
+
+      - name: Test — AI
+        run: node tests/ai.test.js
+
+      - name: Test — net lockstep
+        run: node tests/net.test.js
+
+      - name: Test — DOM smoke (jsdom)
+        run: node tests/dom.test.js
+
+  e2e:
+    name: Browser tests & screenshots (Playwright)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Setup Node.js LTS
+        uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Install Playwright Chromium
+        run: npx playwright install --with-deps chromium
+
+      - name: Run visual walkthrough (portrait, landscape, desktop)
+        run: npx playwright test
+
+      - name: Upload screenshot artifacts
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: screenshots
+          path: screenshots/
+          if-no-files-found: warn

@@ -176,5 +176,44 @@ function executePlan(board, mv, send) {
   mv.done = true;
 }
 
+section('AI styles reweight the same heuristics (no cheating)');
+{
+  const { evaluate } = _internal;
+  // identical mid-height board — only the personality changes
+  const grid = new Uint8Array(COLS * 13);
+  for (let c = 0; c < COLS; c++) {
+    for (let r = 0; r < 4; r++) grid[(TOP_ROW + 6 + r) * COLS + c] = 1 + ((r + c) % 3);
+  }
+  const rush = evaluate(grid, 4, 2, 'rusher');
+  const turtle = evaluate(grid, 4, 2, 'turtle');
+  ok(rush > turtle, `rusher values attacks more than turtle (${rush} vs ${turtle})`);
+
+  // tall stack: turtle punishes height far more than rusher
+  const tall = new Uint8Array(COLS * 13);
+  for (let r = 0; r < 9; r++) tall[(TOP_ROW + 3 + r) * COLS + 4] = 2;
+  const tallTurtle = evaluate(tall, 0, 2, 'turtle');
+  const tallRusher = evaluate(tall, 0, 2, 'rusher');
+  ok(tallTurtle < tallRusher, `turtle dislikes tall stacks more (${tallTurtle} vs ${tallRusher})`);
+
+  // flat builder rewards even rows
+  const flat = new Uint8Array(COLS * 13);
+  for (let c = 0; c < COLS; c++) flat[(TOP_ROW + 8) * COLS + c] = 1 + (c % 3);
+  const mason = evaluate(flat, 0, 2, 'mason');
+  const uneven = new Uint8Array(COLS * 13);
+  for (let r = 0; r < 6; r++) uneven[(TOP_ROW + 6 + r) * COLS + 0] = 1;
+  const masonUneven = evaluate(uneven, 0, 2, 'mason');
+  ok(mason > masonUneven, `mason prefers the flat board (${mason} vs ${masonUneven})`);
+
+  // every style still returns legal moves on a real board
+  for (const style of ['turtle', 'rusher', 'mason', 'balanced']) {
+    const b = makeBoard();
+    b.phase = 'falling';
+    b.pair = { pivotCol: SPAWN_COL, pivotRow: TOP_ROW + 1, rot: 0, a: 2, b: 4 };
+    const mv = chooseMove(b, { difficulty: 3, style, rand: mulberry32(11) });
+    ok(mv && mv.col >= 0 && mv.col < COLS && mv.rot >= 0 && mv.rot < 4,
+      `style '${style}' produces a legal move (col=${mv && mv.col}, rot=${mv && mv.rot})`);
+  }
+}
+
 console.log(`\n${'='.repeat(40)}\n${passed} passed, ${failed} failed`);
 process.exit(failed ? 1 : 0);

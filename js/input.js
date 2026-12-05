@@ -17,13 +17,10 @@ export class Input {
     this.enabled = true;
     this.zone = null;       // rect the current pointer is bound to (for 2P split)
     this.pointerZone = new Map(); // pointerId -> zone id
-    this.softHeld = false;
-    this.dragCol = null;
-    this.startX = 0;
-    this.startY = 0;
-    this.startT = 0;
-    this.moved = false;
+    this.softHeld = { main: false, foe: false }; // per-zone soft-drop state
     this.lastTaps = new Map(); // zone -> timestamp for double-tap rotate-ccw
+    this.zoneResolver = null;  // (x, y) -> 'main' | 'foe'
+    this.keyZone = null;       // (key) -> 'main' | 'foe' (local 2P keyboard split)
 
     this._bind();
   }
@@ -33,8 +30,10 @@ export class Input {
     if (!v) this._releaseSoft();
   }
 
-  /** For split-screen: map pointer to a player zone by x position. */
+  /** Map a pointer position to a player zone ('main' | 'foe'). */
   setZoneResolver(fn) { this.zoneResolver = fn; }
+  /** Map a keyboard key to a player zone (local 2P: P2 keys → 'foe'). */
+  setKeyZone(fn) { this.keyZone = fn; }
 
   _bind() {
     const el = this.el;
@@ -43,11 +42,10 @@ export class Input {
     el.addEventListener('touchstart', (e) => {
       if (!this.enabled) return;
       for (const t of e.changedTouches) {
-        const zone = this.zoneResolver ? this.zoneResolver(t.clientX, t.clientY) : 'main';
+        const zone = this.zoneResolver
+          ? this.zoneResolver(t.clientX, t.clientY)
+          : 'main';
         this.pointerZone.set(t.identifier, zone);
-        if (zone !== 'main' && !this.dragByZone) {
-          // per-zone drag state
-        }
         this._startGesture(t, zone);
       }
       e.preventDefault();
@@ -96,26 +94,39 @@ export class Input {
       this._endGesture({ clientX: e.clientX, clientY: e.clientY, identifier: 'mouse' }, 'main');
     });
 
-    // keyboard
-    this.keyDown = new Set();
+    // keyboard — zone-aware for local 2P (P1: arrows/Z/X/Shift,
+    // P2: A/D move · S soft · W CCW · E CW · F slam)
     window.addEventListener('keydown', (e) => {
       if (!this.enabled) return;
-      if (e.repeat) {
-        // let movement repeat via browser
-        if (e.key === 'ArrowLeft' || e.key === 'a') { this.emit('L'); e.preventDefault(); }
-        if (e.key === 'ArrowRight' || e.key === 'd') { this.emit('R'); e.preventDefault(); }
+      // never swallow typing in text fields (room-code entry etc.)
+      const tgt = e.target;
+      if (tgt && (tgt.tagName === 'INPUT' || tgt.tagName === 'TEXTAREA' ||
+                  tgt.tagName === 'SELECT' || tgt.isContentEditable)) {
+        if (e.key === 'Escape') window.dispatchEvent(new CustomEvent('bm:pause'));
         return;
       }
-      switch (e.key) {
-        case 'ArrowLeft': case 'a': this.emit('L'); break;
-        case 'ArrowRight': case 'd': this.emit('R'); break;
+      const key = e.key.length === 1 ? e.key.toLowerCase() : e.key;
+      const zone = this.keyZone ? this.keyZone(key) : 'main';
+      if (e.repeat) {
+        if (key === 'ArrowLeft' || key === 'a' || key === 'ArrowRight' || key === 'd') {
+          this.emitTo(zone, key === 'ArrowLeft' || key === 'a' ? 'L' : 'R');
+          e.preventDefault();
+        }
+        return;
+      }
+      switch (key) {
+        case 'ArrowLeft': case 'a': this.emitTo(zone, 'L'); break;
+        case 'ArrowRight': case 'd': this.emitTo(zone, 'R'); break;
         case 'ArrowDown': case 's':
-          if (!this.softHeld) { this.softHeld = true; this.emit('D+'); }
+          if (!this.softHeld[zone]) { this.softHeld[zone] = true; this.emitTo(zone, 'D+'); }
           break;
-        case 'ArrowUp': case 'w': this.emit('CCW'); break;
-        case 'z': case 'Z': this.emit('CCW'); break;
-        case 'x': case 'X': case ' ': case 'c': case 'C': this.emit('CW'); break;
-        case 'Shift': this.emit('SLAM'); break;
+        case 'ArrowUp': case 'w': this.emitTo(zone, 'CCW'); break;
+        case 'z': case 'Z': this.emitTo(zone, 'CCW'); break;
+        case 'x': case 'X': case ' ': case 'c': case 'C': this.emitTo(zone, 'CW'); break;
+        case 'e': this.emitTo(zone, 'CW'); break;
+        case 'q': this.emitTo(zone, 'CCW'); break;
+        case 'f': this.emitTo(zone, 'SLAM'); break;
+        case 'Shift': this.emitTo(zone, 'SLAM'); break;
         case 'p': case 'P': case 'Escape':
           window.dispatchEvent(new CustomEvent('bm:pause'));
           break;
@@ -125,8 +136,10 @@ export class Input {
     }, { passive: false });
 
     window.addEventListener('keyup', (e) => {
-      if (e.key === 'ArrowDown' || e.key === 's') {
-        if (this.softHeld) { this.softHeld = false; this.emit('D-'); }
+      const key = e.key.length === 1 ? e.key.toLowerCase() : e.key;
+      if (key === 'ArrowDown' || key === 's') {
+        const zone = this.keyZone ? this.keyZone(key) : 'main';
+        if (this.softHeld[zone]) { this.softHeld[zone] = false; this.emitTo(zone, 'D-'); }
       }
     });
   }
@@ -214,7 +227,9 @@ export class Input {
   }
 
   _releaseSoft() {
-    if (this.softHeld) { this.softHeld = false; this.emit('D-'); }
+    for (const z of ['main', 'foe']) {
+      if (this.softHeld[z]) { this.softHeld[z] = false; this.emitTo(z, 'D-'); }
+    }
     if (this._zoneState) {
       for (const z of Object.keys(this._zoneState)) {
         const st = this._zoneState[z];

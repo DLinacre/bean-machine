@@ -19,6 +19,7 @@ const LOOKAHEAD_LEVELS = [0, 0, 0, 1, 1]; // indexed by difficulty 0..4
  */
 export function chooseMove(board, opts = {}) {
   const difficulty = opts.difficulty ?? 2;
+  const style = opts.style || 'balanced';
   const rand = opts.rand ?? Math.random;
   const noise = [90, 45, 18, 6, 0][difficulty] ?? 18;
   const thinkBase = [900, 650, 420, 260, 140][difficulty] ?? 420;
@@ -33,7 +34,7 @@ export function chooseMove(board, opts = {}) {
     for (let col = 0; col < COLS; col++) {
       const sim = simulatePlacement(board, col, rot, a, b);
       if (!sim) continue;
-      let value = evaluate(sim.grid, sim.garbageSent, difficulty);
+      let value = evaluate(sim.grid, sim.garbageSent, difficulty, style);
 
       if (useNext) {
         // one-ply response: what's the best follow-up with the next pair?
@@ -43,7 +44,7 @@ export function chooseMove(board, opts = {}) {
           for (let nc = 0; nc < COLS; nc++) {
             const sim2 = simulatePlacement(sim, nc, nr, na, nb, true);
             if (!sim2) continue;
-            const v = evaluate(sim2.grid, sim.garbageSent + sim2.garbageSent, difficulty);
+            const v = evaluate(sim2.grid, sim.garbageSent + sim2.garbageSent, difficulty, style);
             if (v > bestFollow) bestFollow = v;
           }
         }
@@ -189,8 +190,24 @@ function resolveChains(grid) {
   return totalScore > 0 ? Math.ceil(totalScore / POINTS_PER_NUISANCE) : 0;
 }
 
-function evaluate(grid, garbageSent, difficulty) {
-  let value = garbageSent * 90; // attack is the main goal
+/**
+ * Personality styles: identical heuristics, different priorities — no hidden
+ * information, no cheating, just weighting. Every CPU sees only its board.
+ *   turtle → careful, low stacks, values safety over attacks
+ *   rusher → aggressive, trades height for garbage pressure
+ *   mason  → flatness lover, builds tidy even rows
+ *   balanced (default) → the baseline trade-off
+ */
+const STYLE_WEIGHTS = {
+  balanced: { atk: 1, danger: 1, height: 1, flat: 1 },
+  turtle: { atk: 0.55, danger: 1.7, height: 1.5, flat: 1.2 },
+  rusher: { atk: 1.55, danger: 0.7, height: 0.55, flat: 0.7 },
+  mason: { atk: 0.85, danger: 1.15, height: 1.1, flat: 2.4 },
+};
+
+function evaluate(grid, garbageSent, difficulty, style = 'balanced') {
+  const w = STYLE_WEIGHTS[style] || STYLE_WEIGHTS.balanced;
+  let value = garbageSent * 90 * w.atk; // attack is the main goal
 
   // heights & danger
   const heights = [];
@@ -215,15 +232,15 @@ function evaluate(grid, garbageSent, difficulty) {
   }
 
   const danger = Math.max(0, maxH - 7);
-  value -= danger * danger * 14;
-  value -= heights[SPAWN_COL] * 12;      // keep the drop column clear
-  value -= sumH * 2.5;                    // prefer low stacks
-  value -= holes * 10;                    // buried beans are wasted
-  // mild flatness preference
+  value -= danger * danger * 14 * w.danger;
+  value -= heights[SPAWN_COL] * 12 * w.danger; // keep the drop column clear
+  value -= sumH * 2.5 * w.height;              // prefer low stacks
+  value -= holes * 10;                         // buried beans are wasted
+  // flatness preference (masons care most)
   const avg = sumH / COLS;
   let variance = 0;
   for (const h of heights) variance += (h - avg) * (h - avg);
-  value -= variance * 1.5;
+  value -= variance * 1.5 * w.flat;
 
   // keep some colour variety reachable on top (avoid all-one-colour tombstones)
   if (difficulty <= 1) value -= maxH * 3;
