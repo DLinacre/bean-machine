@@ -6,6 +6,16 @@
  * Emits action codes consumed by the engine: L R CW CCW D+ D- SLAM
  * ========================================================================= */
 
+/**
+ * True for taps that belong to the UI (buttons, links, form fields).
+ * Those must keep the browser's native touch → click synthesis — cancelling
+ * touchstart on them would make every menu button dead on real phones.
+ */
+function isUiControl(target) {
+  return !!(target && typeof target.closest === 'function' &&
+    target.closest('button, a, input, textarea, select, label'));
+}
+
 export class Input {
   /**
    * @param {HTMLElement} el  element that captures touch (usually window/canvas)
@@ -40,6 +50,8 @@ export class Input {
     const opts = { passive: false };
 
     el.addEventListener('touchstart', (e) => {
+      // UI controls keep native behaviour (tap → click) — never swallow them
+      if (isUiControl(e.target)) return;
       if (!this.enabled) return;
       for (const t of e.changedTouches) {
         const zone = this.zoneResolver
@@ -52,6 +64,7 @@ export class Input {
     }, opts);
 
     el.addEventListener('touchmove', (e) => {
+      if (isUiControl(e.target)) return;
       if (!this.enabled) return;
       for (const t of e.changedTouches) {
         const zone = this.pointerZone.get(t.identifier) || 'main';
@@ -61,6 +74,7 @@ export class Input {
     }, opts);
 
     el.addEventListener('touchend', (e) => {
+      if (isUiControl(e.target)) return;
       if (!this.enabled) return;
       for (const t of e.changedTouches) {
         const zone = this.pointerZone.get(t.identifier) || 'main';
@@ -80,6 +94,7 @@ export class Input {
     // mouse fallback (desktop testing)
     let mouseDown = false;
     el.addEventListener('mousedown', (e) => {
+      if (isUiControl(e.target)) return; // clicking a button must not gesture
       if (!this.enabled) return;
       mouseDown = true;
       this._startGesture({ clientX: e.clientX, clientY: e.clientY, identifier: 'mouse' }, 'main');

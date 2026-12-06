@@ -631,10 +631,11 @@ html, body {
   transition: opacity .22s ease, transform .22s ease;
   max-width: min(92vw, 480px); font-size: 15px; text-align: left;
 }
-.bm-toast.show { opacity: 1; transform: translate(-50%, 0); pointer-events: auto; }
+.bm-toast.show { opacity: 1; transform: translate(-50%, 0); pointer-events: none; }
 .bm-toast button {
   border: 0; border-radius: 10px; padding: 8px 14px;
   background: var(--mint); color: var(--ink); font-weight: 800; cursor: pointer;
+  pointer-events: auto; /* only the action button intercepts taps */
 }
 @media (prefers-reduced-motion: reduce) {
   .bm-toast { transition: none; }

@@ -113,6 +113,9 @@ portrait: top board = P2, bottom board = P1 (split sits below the foe board).
 - **Online multiplayer requires an internet connection** — the game says so
   plainly and blocks room creation with a clear message when offline.
   Online play is *never* claimed to work offline.
+- **Installing** — Android/Chrome shows the in-app *⬇ Install app* button
+  (native prompt). iOS Safari has no install prompt API, so the same button
+  appears with the manual steps: *Share → Add to Home Screen*.
 
 ## 📱 Mobile / tablet / desktop
 
