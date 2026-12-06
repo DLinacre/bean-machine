@@ -94,6 +94,7 @@ export class Input {
     // mouse fallback (desktop testing)
     let mouseDown = false;
     el.addEventListener('mousedown', (e) => {
+      if (isUiControl(e.target)) return; // clicking a button must not gesture
       if (!this.enabled) return;
       mouseDown = true;
       this._startGesture({ clientX: e.clientX, clientY: e.clientY, identifier: 'mouse' }, 'main');

@@ -70,7 +70,18 @@ jobs:
         run: npx playwright install --with-deps chromium
 
       - name: Run visual walkthrough (portrait, landscape, desktop)
-        run: npx playwright test
+        run: |
+          set +e
+          npx playwright test 2>&1 | tee e2e-out.log
+          status=${PIPESTATUS[0]}
+          set -e
+          if [ "$status" -ne 0 ]; then
+            # surface failing test titles/messages as run annotations —
+            # log downloads are not always retrievable after the fact
+            grep -E "^\s+[0-9]+\)|Error:|Timed out" e2e-out.log | head -40 \
+              | sed 's/^/::error::Playwright: /'
+          fi
+          exit "$status"
 
       - name: Upload screenshot artifacts
         if: always()

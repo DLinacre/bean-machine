@@ -367,7 +367,10 @@ export class Game {
       this.audio.unlock(); this.audio.select(); this._show('menu');
     });
     $$('.back-btn').forEach((b) => b.addEventListener('click', () => {
-      this.audio.unlock(); this.audio.back(); this._show('menu');
+      this.audio.unlock(); this.audio.back();
+      // the menu's own "◀ Title" returns to the title screen; every other
+      // back button returns to the menu
+      this._show(b.closest('#screen-menu') ? 'title' : 'menu');
     }));
     $('#nav-scenario').addEventListener('click', () => { this.audio.select(); this._show('scenario'); });
     $('#nav-versus').addEventListener('click', () => { this.audio.select(); this._show('versus'); });
